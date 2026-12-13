@@ -9,7 +9,7 @@
  * browser sign-in, MFA, passkeys and Conditional Access all apply), and answers four questions:
  *
  *   1. Which claims does our token carry (aud, appid, scp, tid)?            -> printed, never the token
- *   2. Can the cluster be found without portal cookies?                     -> tries two Bearer endpoints
+ *   2. Can the cluster be found without portal cookies?                     -> {portal}/{tenant}/{env}/deployment/url
  *   3. Does AUTHENTICATETOKEN accept our token?                             -> the decisive step
  *   4. Does /csh then open a session and read a page?                       -> OpenSession + page 22
  *
@@ -118,9 +118,12 @@ async function signIn(tenant: string, clientId: string): Promise<{ accessToken: 
 
 /** Step 2: find the cluster with the Bearer token (no portal cookies). */
 async function discover(tenant: string, env: string, token: string): Promise<{ host: string; runtimeId: string; tid: string } | undefined> {
+  // Live (2026-12-13, BC Online 29.2): {portal}/{tenant}/{env}/deployment/url answers
+  // {"status":"Ready","data":"https://<cluster>/?tenant=<runtimeId>&tid=...","runtimeId":...}
+  // even without a token; the API host's v2.0/.../deployment/url answers 400 and the portal's
+  // /api/deployment redirects to sign-in (it wants the portal cookies).
   const candidates = [
-    `https://api.businesscentral.dynamics.com/v2.0/${encodeURIComponent(tenant)}/${encodeURIComponent(env)}/deployment/url`,
-    `${SAAS_PORTAL_ORIGIN}/${encodeURIComponent(tenant)}/${encodeURIComponent(env)}/api/deployment?redirectedFromSignup=false&autoProvision=true`,
+    `${SAAS_PORTAL_ORIGIN}/${encodeURIComponent(tenant)}/${encodeURIComponent(env)}/deployment/url`,
   ];
   for (const url of candidates) {
     try {
