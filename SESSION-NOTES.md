@@ -99,3 +99,14 @@ work is run. Not part of any PR.
   - consistent empty-date and enum output;
   - `bc_open_page` payload options (columns, rows:0).
 - **Personalization:** would need a live recording (Playwright on the user's machine) before anything is built.
+
+## Update 2026-12-18: the 17-point test-run list
+
+- Upstream is at 3.5.1. Already fixed there or earlier, so skipped: 1, 2 (`recoverAfterFatal`), 3 (#93, #97/#98), 4, 10 (3.4.0 `columnsNotFound`), 11 (#86), 12, 13, 14 (`bc_open_page` description), 15 (execute_action answers `INPUT_VALIDATION_ERROR`), 16 (`OAUTH_NOT_CONFIGURED` hint names the tools).
+- Sign-in window Enter: the current loopback page submits on Enter (checked in Chromium); not a bug in this code.
+- Fixed on branch `claude/magical-dirac-od0xag` (2 commits on top of 3.5.1, CHANGELOG under `[Unreleased]`, not yet a PR):
+  - 9: a `hideValue: true` list cell reads null (BC still sends the stored objectValue).
+  - 8: a PromptDialog action's error (`PromptMessage` ssc, StyleView 5) answers `BUSINESS_ERROR`; info text goes to `messages`.
+  - 7: `closedPages` lists every page context closed during the call.
+- Open, need a frame recording (`BC_TRACE_FRAMES`) before any fix: 5 (write to the empty new row in a modal list saves nothing), 6 (`cancel` on the No. Series modal returns `closed:false`). Also open: `bc_write_data` still answers `PROTOCOL_ERROR` for a rowIndex out of range or no row target (`data-service.ts writeLineCell`).
+- Decompiled BC 29.0: pulled single DLLs from the platform zip with HTTP range requests (no full 1.1 GB download) and decompiled with ilspycmd (dotnet-sdk-8.0 from apt).
