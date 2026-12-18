@@ -6,7 +6,7 @@ import type {
 import type { FormNode } from './form-node.js';
 import type { NodeProperties } from './form-node.js';
 import { readFieldActions, mergeFieldActions } from './form-node.js';
-import { buildFormTree } from './form-tree-builder.js';
+import { buildFormTree, styleViewOrdinal } from './form-tree-builder.js';
 import { applyPropertyChange, buildPathIndex } from './form-tree-mutator.js';
 import { repeaters as treeRepeaters, addIns as treeAddIns } from './form-views.js';
 
@@ -164,7 +164,10 @@ export class FormProjection {
     if ('Visible' in changes && typeof changes.Visible === 'boolean') (nodeChanges as Record<string, unknown>).visible = changes.Visible;
     if ('Editable' in changes && typeof changes.Editable === 'boolean') (nodeChanges as Record<string, unknown>).editable = changes.Editable;
     if ('Enabled' in changes && typeof changes.Enabled === 'boolean') (nodeChanges as Record<string, unknown>).enabled = changes.Enabled;
-    if ('Caption' in changes && typeof changes.Caption === 'string') (nodeChanges as Record<string, unknown>).caption = changes.Caption;
+    // A PromptDialog's message control clears its text with a null Caption (ClearMessageText).
+    if ('Caption' in changes && (typeof changes.Caption === 'string' || changes.Caption === null)) (nodeChanges as Record<string, unknown>).caption = changes.Caption ?? undefined;
+    if ('StyleView' in changes) (nodeChanges as Record<string, unknown>).styleView = styleViewOrdinal(changes.StyleView);
+    if ('Synopsis' in changes) (nodeChanges as Record<string, unknown>).synopsis = typeof changes.Synopsis === 'string' && changes.Synopsis ? changes.Synopsis : undefined;
     if ('StringValue' in changes) (nodeChanges as Record<string, unknown>).stringValue = changes.StringValue == null ? undefined : String(changes.StringValue);
     if ('ObjectValue' in changes) (nodeChanges as Record<string, unknown>).objectValue = changes.ObjectValue;
     if ('Bookmark' in changes && typeof changes.Bookmark === 'string') (nodeChanges as Record<string, unknown>).bookmark = changes.Bookmark;

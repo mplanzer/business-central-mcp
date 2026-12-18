@@ -4,7 +4,7 @@ import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
-import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, collectMessages, closedSince, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { actions as treeActions } from '../protocol/form-views.js';
@@ -75,9 +75,12 @@ export class RespondDialogOperation {
     }
     // The page behind the dialog (not the dialog itself: `closed` reports that). An answer can
     // close it (discard confirm "yes" on a card, a posting closing its document).
-    const hostPcId = this.reportPcId(ctx, input);
-    const watched = hostPcId === input.pageContextId && ctx.rootFormId === input.dialogFormId ? [] : [hostPcId];
-    const closedPages = (): string[] => watched.filter(id => !this.repo.get(id));
+    // Every other page BC closes in this call counts too (a card a Delete had opened). A dialog
+    // registered as its own page context is reported by `closed`, not here.
+    const dialogCtx = this.repo.getByFormId(input.dialogFormId);
+    const ownDialogPc = dialogCtx?.rootFormId === input.dialogFormId ? dialogCtx.pageContextId : undefined;
+    const before = new Set(this.repo.listPageContextIds().filter(id => id !== ownDialogPc));
+    const closedPages = (): string[] => closedSince(this.repo, before);
 
     // "close" uses CloseForm instead of InvokeAction
     if (input.response === 'close') {

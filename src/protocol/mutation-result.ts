@@ -2,6 +2,8 @@
 import { v4 as uuid } from 'uuid';
 import { SystemAction, type BCEvent, type DialogOpenedEvent, type MessageToShowEvent, type PropertyChangedEvent, type ValidationResultItem } from './types.js';
 import type { PageContext } from './page-context.js';
+import type { FormState } from './form-state.js';
+import type { FormNode } from './form-node.js';
 import type { PageContextRepository } from './page-context-repo.js';
 import { buildFormTree } from './form-tree-builder.js';
 import { fields as treeFields, actions as treeActions, fieldName, plainCaption, groupVisibility as treeGroupVisibility, type KeyBy } from './form-views.js';
@@ -86,6 +88,47 @@ export interface ShownMessage {
  * turns those into a BusinessError). Without this an action that reports its
  * result through `Message()` looked like it did nothing (#49).
  */
+/**
+ * The pages BC closed during a call: page contexts open before it (`before`, taken before anything
+ * was sent) that are gone now. Any page counts, not only the one the call targeted: an action can
+ * close a card it opened itself, or a page behind a dialog.
+ */
+export function closedSince(repo: PageContextRepository, before: ReadonlySet<string>): string[] {
+  const open = new Set(repo.listPageContextIds());
+  return [...before].filter(id => !open.has(id));
+}
+
+/** What a PromptDialog's message control shows (see `promptMessage`). */
+export interface PromptDialogMessage {
+  text: string;
+  title?: string;
+  /** Attention (StyleView 5) is an error the dialog's action raised; anything else is information. */
+  severity: 'error' | 'info';
+}
+
+/** StyleView.Attention (decompiled `StyleView`; PromptDialogMessageHelper styles errors with it). */
+const STYLE_VIEW_ATTENTION = 5;
+
+/**
+ * The text a PromptDialog (Copilot dialog) shows in its message area, or undefined when it shows
+ * none. That area is a static string control the builder adds to the dialog form with
+ * `MappingHint: "PromptMessage"` (decompiled PromptDialogBuilder.BuildMessage); its text is the
+ * control's Caption (StaticStringControl.Text), its title the Synopsis, and its StyleView says
+ * error (Attention) or information (Standard) (PromptDialogMessageHelper.SetMessageText).
+ */
+export function promptMessage(form: Pick<FormState, 'root'> | undefined): PromptDialogMessage | undefined {
+  if (!form) return undefined;
+  const children: readonly FormNode[] = 'children' in form.root ? form.root.children : [];
+  const node = children.find(c => c.properties.mappingHint === 'PromptMessage');
+  const text = node?.properties.caption?.trim();
+  if (!node || !text) return undefined;
+  return {
+    text,
+    ...(node.properties.synopsis ? { title: node.properties.synopsis } : {}),
+    severity: node.properties.styleView === STYLE_VIEW_ATTENTION ? 'error' : 'info',
+  };
+}
+
 export function collectMessages(events: BCEvent[]): ShownMessage[] {
   return events
     .filter((e): e is MessageToShowEvent => e.type === 'MessageToShow'
@@ -156,7 +199,8 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
   if (typeof raw.Children !== 'undefined') {
     try {
       const root = buildFormTree(raw.t === 'lf' ? raw : { ...raw, t: 'lf' });
-      let shown = treeFields(root).filter(f => f.properties.visible !== false && (fieldName(f) || f.properties.stringValue));
+      let shown = treeFields(root).filter(f => f.properties.visible !== false && f.properties.mappingHint !== 'PromptMessage'
+        && (fieldName(f) || f.properties.stringValue));
       if (kind === 'confirm' || kind === 'message' || kind === 'error') {
         // A MessageForm shows its text as a static string control (live cronus29: the discard
         // confirm's question is the caption of an `ssc` under server:c[0]/c[0]).

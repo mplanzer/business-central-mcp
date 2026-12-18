@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A list column whose value the page hides (AL `HideValue`) read as the stored value, typically
+  "0", because BC still sends it beside the blank text the page shows. Such cells now read `null`,
+  as on the page.
+- An error raised by a Copilot prompt dialog's own action (for example "Generate") was reported as
+  success: BC shows it in the dialog's message area instead of an error dialog. `bc_execute_action`
+  now answers `BUSINESS_ERROR` with that text and its title, and a message the action logged there
+  comes back in `messages`. The message area is no longer listed as a field.
+- `closedPages` of `bc_execute_action` and `bc_respond_dialog` listed only the page the call
+  targeted (or the page behind the dialog). It now lists every page BC closed during the call, so a
+  card that an earlier call opened and a Delete on its list closed no longer vanishes unreported.
+
 ## [3.5.1] - 2026-12-14
 
 ### Fixed

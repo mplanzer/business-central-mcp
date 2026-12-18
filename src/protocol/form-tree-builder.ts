@@ -119,7 +119,9 @@ function buildField(obj: Record<string, unknown>, t: FieldType, controlPath: str
     // Sentinel: buildChildren skips nodes with these synthetic types.
     return makeUnknown(controlPath, '__placeholder__', {});
   }
-  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder) {
+  // A PromptDialog's message area starts empty and gets its text later as a Caption change
+  // (PromptDialogBuilder.BuildMessage, PromptDialogMessageHelper.SetMessageText): not a spacer.
+  if (t === 'ssc' && !obj.Caption && !obj.ColumnBinder && obj.MappingHint !== 'PromptMessage') {
     return makeUnknown(controlPath, '__spacer__', {});
   }
 
@@ -347,11 +349,27 @@ function makeUnknown(controlPath: string, type: string, properties: NodeProperti
   return { __unknown: true, type, controlPath, properties, children };
 }
 
+/** Decompiled `StyleView` member order; the wire carries the ordinal, a name is accepted too. */
+const STYLE_VIEWS = ['None', 'Standard', 'StandardAccent', 'Strong', 'StrongAccent', 'Attention', 'AttentionAccent', 'Favorable', 'Unfavorable', 'Ambiguous', 'Subordinate'];
+
+/** A wire StyleView as its ordinal, or undefined when absent or unknown. */
+export function styleViewOrdinal(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  if (typeof value === 'string') {
+    const i = STYLE_VIEWS.indexOf(value);
+    return i >= 0 ? i : undefined;
+  }
+  return undefined;
+}
+
 function readProperties(obj: Record<string, unknown>): NodeProperties {
   const p: Record<string, unknown> = {};
   if (typeof obj.Caption === 'string') p.caption = obj.Caption;
   if (typeof obj.Visible === 'boolean') p.visible = obj.Visible;
   if (typeof obj.PromptAction === 'number' && obj.PromptAction > 0) p.promptAction = obj.PromptAction;
+  const styleView = styleViewOrdinal(obj.StyleView);
+  if (styleView !== undefined) p.styleView = styleView;
+  if (typeof obj.Synopsis === 'string' && obj.Synopsis) p.synopsis = obj.Synopsis;
   if (obj.FieldClass === 1) p.flowField = true;
   if (typeof obj.Editable === 'boolean') p.editable = obj.Editable;
   if (typeof obj.Enabled === 'boolean') p.enabled = obj.Enabled;

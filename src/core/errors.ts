@@ -284,8 +284,8 @@ export class BusinessValidationError extends BCError {
 export class BusinessError extends BCError {
   public readonly bcText: string;
   public readonly severity: string;
-  public readonly source: 'message' | 'dialog' | 'errorMessages' | 'result';
-  constructor(opts: { bcText: string; severity: string; source: 'message' | 'dialog' | 'errorMessages' | 'result' }) {
+  public readonly source: 'message' | 'dialog' | 'errorMessages' | 'result' | 'promptDialog';
+  constructor(opts: { bcText: string; severity: string; source: 'message' | 'dialog' | 'errorMessages' | 'result' | 'promptDialog' }) {
     super(opts.bcText, 'BUSINESS_ERROR');
     this.bcText = opts.bcText;
     this.severity = opts.severity;

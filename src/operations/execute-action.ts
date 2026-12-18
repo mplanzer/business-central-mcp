@@ -1,5 +1,5 @@
 import { err, ok, isOk, isErr, type Result } from '../core/result.js';
-import { StaleContextError, InvalidBookmarkError, InputValidationError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
+import { BusinessError, StaleContextError, InvalidBookmarkError, InputValidationError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import type { ActionService, ActionResult, InvocableFieldAction } from '../services/action-service.js';
 import type { NavigationService } from '../services/navigation-service.js';
@@ -10,7 +10,7 @@ import { visibleRows } from '../protocol/row-mapping.js';
 import type { PropertyChangedEvent, AddInCalledEvent } from '../protocol/types.js';
 import { cutLongStrings } from '../protocol/section-dto.js';
 import { decodeAddInCall } from '../protocol/business-chart.js';
-import { detectChangedSections, registerDialogs, collectMessages, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, collectMessages, closedSince, promptMessage, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
 import type { FieldNode } from '../protocol/form-node.js';
@@ -110,6 +110,8 @@ export class ExecuteActionOperation {
 
   /** `input.section` is the internal section id here. */
   private async run(input: ExecuteActionInput): Promise<Result<ExecuteActionOutput, BCError>> {
+    // The pages open before the call: any of them gone after it was closed by it (closedPages).
+    const before = new Set(this.repo.listPageContextIds());
     if ([input.action, input.cue, input.field].filter(Boolean).length !== 1) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
@@ -164,11 +166,7 @@ export class ExecuteActionOperation {
         }
         return result;
       }
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
-      if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
-      const captured = await this.downloadService.capture(result.value.events);
-      return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+      return this.complete(input.pageContextId, result.value, before, input.keyBy);
     }
 
     if (input.cue) {
@@ -177,11 +175,7 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.executeOnCue(input.pageContextId, input.section, input.cue);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
-      if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
-      const captured = await this.downloadService.capture(result.value.events);
-      return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+      return this.complete(input.pageContextId, result.value, before, input.keyBy);
     }
     if (input.field !== undefined && input.fieldAction !== undefined) {
       const rowTargeted = input.bookmark !== undefined || input.rowIndex !== undefined;
@@ -194,11 +188,7 @@ export class ExecuteActionOperation {
       }
       const result = await this.actionService.runFieldAction(input.pageContextId, plan.value);
       if (!isOk(result)) return result;
-      const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
-      if (bizErr !== null) return err(bizErr);
-      const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
-      const captured = await this.downloadService.capture(result.value.events);
-      return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+      return this.complete(input.pageContextId, result.value, before, input.keyBy);
     }
     if (!input.action) {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
@@ -214,11 +204,7 @@ export class ExecuteActionOperation {
 
     const result = await this.actionService.executeAction(input.pageContextId, input.action, input.section, undefined, input.keyBy);
     if (!isOk(result)) return result;
-    const bizErr = classifyBusinessError(result.value.events, this.repo, input.keyBy);
-    if (bizErr !== null) return err(bizErr);
-    const out = await this.buildOutput(input.pageContextId, result.value, input.keyBy);
-    const captured = await this.downloadService.capture(result.value.events);
-    return ok({ ...out, downloads: captured.downloads, externalUris: captured.externalUris });
+    return this.complete(input.pageContextId, result.value, before, input.keyBy);
   }
 
   /**
@@ -229,11 +215,12 @@ export class ExecuteActionOperation {
   async raiseAddInEvent(input: AddInEventInput): Promise<Result<AddInEventOutput, BCError>> {
     const section = resolveSectionId(this.repo.get(input.pageContextId), input.section);
     if (isErr(section)) return section;
+    const before = new Set(this.repo.listPageContextIds());
     const result = await this.actionService.raiseAddInEvent(input.pageContextId, section.value, input.addIn, input.event, input.args ?? []);
     if (!isOk(result)) return result;
     const bizErr = classifyBusinessError(result.value.events, this.repo);
     if (bizErr !== null) return err(bizErr);
-    const out = await this.buildOutput(input.pageContextId, result.value);
+    const out = await this.buildOutput(input.pageContextId, result.value, before);
     const captured = await this.downloadService.capture(result.value.events);
     const calls = result.value.events
       .filter((e): e is AddInCalledEvent => e.type === 'AddInCalled' && e.controlPath === result.value.addInPath
@@ -278,7 +265,28 @@ export class ExecuteActionOperation {
     return ok(undefined);
   }
 
-  private async buildOutput(pageContextId: string, ar: ActionResult, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
+  /** An action's answer as the caller gets it: BC's error if it raised one, else the output. */
+  private async complete(pageContextId: string, ar: ActionResult, before: ReadonlySet<string>, keyBy?: KeyBy): Promise<Result<ExecuteActionOutput, BCError>> {
+    const bizErr = classifyBusinessError(ar.events, this.repo, keyBy);
+    if (bizErr !== null) return err(bizErr);
+    // A PromptDialog keeps the error of its own action (Generate, ...) on the dialog instead of
+    // raising it, so nothing above sees it: decompiled NavPromptDialog.OnException catches the
+    // action's NavNCLDialogException and PromptDialogMessageHelper.SetMessageText puts it in the
+    // dialog's "Message" control (MappingHint PromptMessage) styled Attention; a Message() the AL
+    // logged during the action lands there styled Standard (DisplayCustomMessages). The control
+    // is cleared before every action (FormActionContext.BeforeActionInvoked -> ClearMessages), so
+    // what it holds now is this action's outcome.
+    const prompt = promptMessage(this.repo.getByFormId(ar.formId)?.forms.get(ar.formId));
+    if (prompt?.severity === 'error') {
+      return err(new BusinessError({ bcText: prompt.title ? `${prompt.title}: ${prompt.text}` : prompt.text, severity: 'Error', source: 'promptDialog' }));
+    }
+    const out = await this.buildOutput(pageContextId, ar, before, keyBy);
+    const captured = await this.downloadService.capture(ar.events);
+    const messages = prompt ? [...out.messages, { text: prompt.text, type: 'Info' as const }] : out.messages;
+    return ok({ ...out, messages, downloads: captured.downloads, externalUris: captured.externalUris });
+  }
+
+  private async buildOutput(pageContextId: string, ar: ActionResult, before: ReadonlySet<string>, keyBy?: KeyBy): Promise<Omit<ExecuteActionOutput, 'downloads' | 'externalUris'>> {
     // Only the header fields whose value this action changed (a value PropertyChanged on the
     // root form); listing every visible field cost ~5 KB per action (recorded flow, step 15).
     let updatedFields: Array<{ name: string; value?: string }> | undefined;
@@ -324,8 +332,9 @@ export class ExecuteActionOperation {
       ...(updatedFields ? { updatedFields } : {}),
       changedSections,
       openedPages,
-      // The page BC closed in this call (e.g. a posted document): its pageContextId no longer works.
-      closedPages: this.repo.get(pageContextId) ? [] : [pageContextId],
+      // Every page BC closed in this call, its pageContextId no longer works: the page itself
+      // (a posted document) or another one (a card the action had opened, a page behind it).
+      closedPages: closedSince(this.repo, before),
       dialogsOpened,
       requiresDialogResponse: dialogsOpened.length > 0,
       messages: collectMessages(ar.events),
