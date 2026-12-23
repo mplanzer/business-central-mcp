@@ -236,6 +236,7 @@ export class PageService {
       } else {
         this.logger.info(`Page ${pageContextId} kept open: close raised a save-changes dialog awaiting response`);
       }
+      this.repo.applyToOtherPages(allEvents, pageContextId);
     }
     if (closeError) return err(closeError);
     return ok({ events: allEvents });
