@@ -45,6 +45,12 @@ export class PageContextRepository {
   private readonly router = new PageEventRouter();
   private readonly reducer = new FormStateReducer();
   private readonly sectionResolver = new SectionResolver();
+  /**
+   * How an event reached the page that holds its form: with a call on that page, or with another
+   * one. Several pages get the same batch (a drill-down's target and source), and a row change
+   * applied twice would insert its row twice.
+   */
+  private readonly delivered = new WeakMap<BCEvent, 'own' | 'other'>();
 
   get(pageContextId: string): PageContext | undefined {
     return this.store.get(pageContextId);
@@ -85,15 +91,45 @@ export class PageContextRepository {
     // Track which pcIds were mutated so we can bump generation once per batch.
     const mutated = new Set<string>();
     for (const event of events) {
+      if (this.holderOf(event) !== undefined) {
+        if (this.delivered.has(event)) continue;
+        this.delivered.set(event, 'other');
+      }
       const pcId = this.applyEvent(event);
       if (pcId !== undefined) mutated.add(pcId);
     }
     for (const pcId of mutated) this.bumpGeneration(pcId);
   }
 
+  /**
+   * Apply the changes in a call's events that belong to open pages other than the one it addressed.
+   * BC refills a FactBox when it gets to it, so the refill can come with a call on another page, or
+   * on none (a report, a search), and BC sends it only once.
+   */
+  applyToOtherPages(events: readonly BCEvent[], addressed?: string): void {
+    this.applyEvents(events.filter(e => {
+      const holder = this.holderOf(e);
+      return holder !== undefined && holder !== addressed;
+    }));
+  }
+
+  /** The open page that holds the form a change is on; undefined for events that open or close a form. */
+  private holderOf(event: BCEvent): string | undefined {
+    if (!('formId' in event) || !event.formId) return undefined;
+    if (event.type === 'FormCreated' || event.type === 'DialogOpened' || event.type === 'FormClosed') return undefined;
+    const pcId = this.store.lookupPcId(event.formId);
+    return pcId !== undefined && this.store.get(pcId)?.forms.has(event.formId) ? pcId : undefined;
+  }
+
+  /** Apply a call's events to the page it addressed, and what belongs to other open pages to those. */
   applyToPage(pageContextId: string, events: BCEvent[]): PageContext | undefined {
+    this.applyToOtherPages(events, pageContextId);
     let anyMutated = false;
     for (const event of events) {
+      if (this.holderOf(event) === pageContextId) {
+        if (this.delivered.get(event) === 'other') continue;
+        this.delivered.set(event, 'own');
+      }
       const pcId = this.applyEvent(event, pageContextId);
       if (pcId !== undefined) anyMutated = true;
     }
