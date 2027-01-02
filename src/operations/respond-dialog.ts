@@ -4,12 +4,13 @@ import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
-import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, registerOpenedPages, acceptedResponses, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { isLookupContext, lookupDismissed } from '../protocol/lookup-context.js';
 import { actions as treeActions } from '../protocol/form-views.js';
 import type { Download, DownloadService } from '../services/download-service.js';
+import type { ChildFormHydrationStrategy } from '../services/strategies/child-form-hydration.js';
 import type { BCEvent } from '../protocol/types.js';
 
 export interface RespondDialogInput {
@@ -55,11 +56,19 @@ const RESPONSE_MAP: Record<string, readonly number[]> = {
   preview: [SystemAction.ReportPreview],
 };
 
+/** BC's own reply says only that the interaction completed, without a Result: no action ran. Pushes are background work. */
+function ignored(events: readonly BCEvent[]): boolean {
+  const reply = events.filter(e => !e.pushed && e.type !== 'SessionInfo');
+  return reply.length > 0 && reply.every(e => e.type === 'InvokeCompleted' && e.completedInteractions.every(c => c.result == null));
+}
+
 export class RespondDialogOperation {
   constructor(
     private readonly session: BCSession,
     private readonly repo: PageContextRepository,
     private readonly downloadService: DownloadService,
+    /** Loads the parts of a page the answer opens. */
+    private readonly childForms?: ChildFormHydrationStrategy,
   ) {}
 
   async execute(input: RespondDialogInput): Promise<Result<RespondDialogOutput, BCError>> {
@@ -117,7 +126,8 @@ export class RespondDialogOperation {
       const closeReportPcId = this.reportPcId(ctx, input);
       const updatedCtx = this.repo.get(closeReportPcId);
       const changedSections = updatedCtx ? detectChangedSections(updatedCtx, closeResult.value) : [];
-      const newDialogs = await registerDialogs(this.repo, closeReportPcId, closeResult.value);
+      const openedPages = await registerOpenedPages(this.repo, 'action', closeResult.value, this.childForms);
+      const newDialogs = await registerDialogs(this.repo, closeReportPcId, closeResult.value, this.childForms);
       const closeCaptured = await this.downloadService.capture(closeResult.value);
       // On a form BC does not have, CloseForm answers nothing: the dialog was closed before.
       const closed = formClosed(closeResult.value, input.dialogFormId)
@@ -128,7 +138,7 @@ export class RespondDialogOperation {
         changedSections,
         dialogsOpened: newDialogs,
         requiresDialogResponse: newDialogs.length > 0,
-        openedPages: [],
+        openedPages,
         messages: collectMessages(closeResult.value),
         downloads: closeCaptured.downloads,
         externalUris: closeCaptured.externalUris,
@@ -168,33 +178,26 @@ export class RespondDialogOperation {
     const bizErr = classifyBusinessError(events, this.repo, undefined, input.dialogFormId);
     if (bizErr !== null) return err(bizErr);
 
-    // BC runs Abort only on a dialog that has an Abort action (InvokeActionInteraction: session,
-    // context or form action); confirms, messages and request pages have none (LogicalDialog.AddActions),
-    // so BC answers InvokeCompleted and the dialog stays open (live cronus29, report 6 request page).
-    // The dialog's tree cannot decide this up front: context actions such as a request page's OK are
-    // not serialized as controls. Nothing ran, so this is a definite failure (#38).
-    if (systemAction === SystemAction.Abort && !formClosed(events, input.dialogFormId)
-      && !events.some(e => e.type === 'DialogOpened' || e.type === 'FormCreated')) {
-      return err(new InputValidationError([{ path: 'response', message: `BC ignored 'abort': dialog ${input.dialogFormId} has no Abort action and is still open. Answer it with ok, cancel, yes, no or close.` }]));
+    // BC runs a response only when the dialog has an action for it (InvokeActionInteraction: session,
+    // context or form action) and otherwise answers InvokeCompleted alone, the dialog still open: OK or
+    // Cancel on a Yes/No question (live BC Online 29.2), Abort on any dialog without that button (live
+    // cronus29, report 6 request page; LogicalDialog.AddActions). The dialog's tree cannot decide this
+    // up front: context actions such as a request page's OK are not serialized as controls. Nothing
+    // ran, so this is a definite failure (#38).
+    // A response the dialog does offer is left alone: an answer like that says too little to call it refused.
+    const accepted = dialogForm ? acceptedResponses(dialogForm.root) : undefined;
+    const offered = accepted?.includes(input.response) ?? input.response !== 'abort';
+    if (!isLookup && !offered && !formClosed(events, input.dialogFormId) && ignored(events)) {
+      return err(new InputValidationError([{ path: 'response', message: `BC ignored '${input.response}': dialog ${input.dialogFormId} has no such button and is still open. Answer it with ${accepted ? [...accepted, ...(accepted.includes('close') ? [] : ['close'])].join(' or ') : 'one of the responses its dialogsOpened entry lists, or close'}.` }]));
     }
 
     const reportPcId = this.reportPcId(ctx, input);
     const updatedCtx = this.repo.get(reportPcId);
     const changedSections = updatedCtx ? detectChangedSections(updatedCtx, events) : [];
     const closed = isLookup ? lookupDismissed(events, input.dialogFormId) : formClosed(events, input.dialogFormId);
-    const newDialogs = await registerDialogs(this.repo, reportPcId, events);
-
-    // Check for new pages opened (e.g., posting creates a Posted Invoice)
-    const openedPages: OpenedPage[] = [];
-    for (const event of events) {
-      if (event.type === 'FormCreated' && event.formId !== ctx.rootFormId) {
-        const newCtx = this.repo.getByFormId(event.formId);
-        if (newCtx && newCtx.pageContextId !== input.pageContextId && newCtx.pageContextId !== reportPcId) {
-          openedPages.push({ pageContextId: newCtx.pageContextId, caption: newCtx.caption, pageType: newCtx.pageType });
-        }
-      }
-    }
-
+    // Before the dialogs, as bc_execute_action does (e.g. the card a template choice opens).
+    const openedPages = await registerOpenedPages(this.repo, 'action', events, this.childForms);
+    const newDialogs = await registerDialogs(this.repo, reportPcId, events, this.childForms);
     const captured = await this.downloadService.capture(events);
     return ok({
       closed,

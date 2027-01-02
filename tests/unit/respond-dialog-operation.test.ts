@@ -404,3 +404,69 @@ describe('RespondDialogOperation: report request page buttons', () => {
     expect(session.invoke.mock.calls[0][0]).toMatchObject({ type: 'InvokeAction', formId: 'R1', controlPath, systemAction });
   });
 });
+
+describe('RespondDialogOperation: a response the dialog has no button for', () => {
+  // Live BC Online 29.2, the "Do you want to delete?" question: OK and Cancel came back as
+  // InvokeCompleted alone, and the call answered closed: false without an error.
+  const completed: BCEvent = { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] };
+  const respond = (response: 'ok' | 'cancel' | 'yes' | 'abort', events: BCEvent[], hint = 'ConfirmDialog') => {
+    const repo = new PageContextRepository();
+    repo.create('pc:dlg', 'D1', { isModal: true });
+    repo.applyToPage('pc:dlg', [{ type: 'DialogOpened', formId: 'D1', controlTree: {
+      t: 'lf', ServerId: 'D1', MappingHint: hint, Children: [
+        { t: 'ac', Caption: 'Yes', SystemAction: 380 }, { t: 'ac', Caption: 'No', SystemAction: 390 },
+      ] } } as BCEvent]);
+    return new RespondDialogOperation(makeSession({ invoke: vi.fn(async () => ok(events)) }), repo, makeDownloadService())
+      .execute({ pageContextId: 'pc:dlg', dialogFormId: 'D1', response });
+  };
+
+  it.each(['ok', 'cancel', 'abort'] as const)('"%s" on a yes/no question fails and names what works', async (response) => {
+    const r = await respond(response, [completed]);
+    expect(r).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining('Answer it with yes or no or close.') } });
+  });
+
+  it('a push beside the reply does not hide it', async () => {
+    const pushed = { type: 'PropertyChanged', formId: 'F9', controlPath: 'server:', changes: { Caption: 'x' }, pushed: true } as BCEvent;
+    expect((await respond('ok', [completed, pushed])).ok).toBe(false);
+  });
+
+  it('leaves an answer alone that the dialog offers or that did something', async () => {
+    expect(await respond('yes', [completed])).toMatchObject({ ok: true, value: { closed: false } });
+    expect((await respond('ok', [completed], 'RequestPage')).ok).toBe(true);
+    const closes = [completed, { type: 'PropertyChanged', formId: 'D1', controlPath: 'server:', changes: { State: 0 } } as BCEvent];
+    expect(await respond('ok', closes)).toMatchObject({ ok: true, value: { closed: true } });
+  });
+});
+
+describe('RespondDialogOperation: a page the answer opens', () => {
+  // Live BC Online 29.2: OK on "Select a template for a new customer" opens the new customer's
+  // card, "yes" on "Do you want to open the posted invoice?" the invoice. Both came back with
+  // openedPages: [] and the page could be neither addressed nor closed.
+  const closed = { type: 'PropertyChanged', formId: 'D1', controlPath: 'server:', changes: { State: 0 } } as BCEvent;
+  const card = { type: 'FormCreated', formId: 'C1', isReload: false, controlTree: { t: 'lf', ServerId: 'C1', PageType: 0, Caption: 'Customer Card', Children: [{ t: 'sc', Caption: 'Name', Editable: true }] } } as BCEvent;
+  const question = { type: 'DialogOpened', formId: 'Q1', controlTree: { t: 'lf', ServerId: 'Q1', MappingHint: 'ConfirmDialog', Message: 'Go on?', Children: [] } } as BCEvent;
+  const respond = async (events: BCEvent[], response: 'ok' | 'close' = 'ok') => {
+    const repo = makeRepo();
+    const hydrate = vi.fn(async () => {});
+    const session = makeSession({ invoke: vi.fn(async () => ok(events)) });
+    const r = await new RespondDialogOperation(session, repo, makeDownloadService(), { hydrate } as never)
+      .execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'D1', response });
+    if (!r.ok) throw r.error;
+    return { value: r.value, repo, hydrate };
+  };
+
+  it.each(['ok', 'close'] as const)('is registered and returned after "%s", with its parts loaded', async (response) => {
+    const { value, repo, hydrate } = await respond([closed, card], response);
+    expect(value.openedPages).toEqual([{ pageContextId: expect.stringMatching(/^session:page:action:/), caption: 'Customer Card', pageType: 'Card' }]);
+    const id = value.openedPages[0]!.pageContextId;
+    expect(repo.get(id)?.rootFormId).toBe('C1');
+    expect(hydrate).toHaveBeenCalledWith(id, expect.anything());
+  });
+
+  it('does not load the parts while another dialog waits (that would close it)', async () => {
+    const { value, hydrate } = await respond([closed, card, question]);
+    expect(value.openedPages).toHaveLength(1);
+    expect(value.dialogsOpened.map(d => d.formId)).toEqual(['Q1']);
+    expect(hydrate).not.toHaveBeenCalledWith(value.openedPages[0]!.pageContextId, expect.anything());
+  });
+});

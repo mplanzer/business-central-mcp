@@ -3,6 +3,7 @@ import { v4 as uuid } from 'uuid';
 import { SystemAction, type BCEvent, type DialogOpenedEvent, type MessageToShowEvent, type PropertyChangedEvent, type ValidationResultItem } from './types.js';
 import type { PageContext } from './page-context.js';
 import type { PageContextRepository } from './page-context-repo.js';
+import type { FormNode } from './form-node.js';
 import { buildFormTree } from './form-tree-builder.js';
 import { fields as treeFields, actions as treeActions, fieldName, plainCaption, groupVisibility as treeGroupVisibility, type KeyBy } from './form-views.js';
 import { sectionIdFor } from './section-resolver.js';
@@ -221,6 +222,23 @@ const DEFAULT_RESPONSES: Record<DialogKind, DialogResponse[]> = {
   page: ['ok', 'cancel'],
 };
 
+const usableActions = (root: FormNode) => {
+  const groupVis = treeGroupVisibility(root);
+  return treeActions(root).filter(a => isEffectivelyVisible(root, a.controlPath, groupVis) && a.properties.enabled !== false);
+};
+
+const buttonResponses = (usable: ReturnType<typeof usableActions>): DialogResponse[] => [...new Set(usable
+  .map(a => RESPONSE_BY_ACTION.get(a.systemAction))
+  .filter((r): r is DialogResponse => r !== undefined))];
+
+/** The responses an open dialog has buttons for, else its kind's defaults (as `describeDialog` lists them). */
+export function acceptedResponses(root: FormNode): DialogResponse[] {
+  const kind = KIND_BY_HINT[root.properties.mappingHint ?? ''] ?? 'page';
+  const found = buttonResponses(usableActions(root));
+  // OK runs a request page without having a button there (see describeDialog).
+  return found.length === 0 ? DEFAULT_RESPONSES[kind] : kind === 'requestPage' && !found.includes('ok') ? ['ok', ...found] : found;
+}
+
 /** A dialog as the MCP caller sees it. */
 export interface DialogInfo {
   formId: string;
@@ -267,11 +285,8 @@ export function describeDialog(formId: string, controlTree: unknown): DialogInfo
         }
       }
       fields = shown.map(f => toSectionField(f));
-      const groupVis = treeGroupVisibility(root);
-      const usable = treeActions(root).filter(a => isEffectivelyVisible(root, a.controlPath, groupVis) && a.properties.enabled !== false);
-      responses = [...new Set(usable
-        .map(a => RESPONSE_BY_ACTION.get(a.systemAction))
-        .filter((r): r is DialogResponse => r !== undefined))];
+      const usable = usableActions(root);
+      responses = buttonResponses(usable);
       // A PromptDialog's own buttons are no response: bc_respond_dialog presses SystemAction
       // buttons only, and an AL-defined `systemaction(Generate)` (or an AL-defined OK) is a
       // trigger action with SystemAction 0 and the definition's PromptAction (decompiled
@@ -326,6 +341,35 @@ export interface OpenedPage {
   pageContextId: string;
   caption: string;
   pageType: string;
+}
+
+/**
+ * Register every page a call opened (a FormCreated without a parent that no page context holds) as a
+ * page context of its own. The event router does not graft such a form onto the page that opened it,
+ * so without this it could be neither addressed nor closed: a card opened by "New" or by the answer
+ * to a dialog (a template choice, "Do you want to open the posted invoice?").
+ * `childForms` loads the page's parts (lines, FactBoxes). Not while a dialog waits for its answer:
+ * loading a form under an open dialog violates BC's modality, and the recovery closes the dialog.
+ */
+export async function registerOpenedPages(
+  repo: PageContextRepository,
+  prefix: string,
+  events: BCEvent[],
+  childForms?: { hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<void> },
+): Promise<OpenedPage[]> {
+  const ids: string[] = [];
+  for (const event of events) {
+    if (event.type !== 'FormCreated' || event.parentFormId || repo.getByFormId(event.formId)) continue;
+    const pageContextId = `session:page:${prefix}:${uuid().substring(0, 8)}`;
+    repo.create(pageContextId, event.formId);
+    repo.applyToPage(pageContextId, events);
+    if (!awaitsAnswer(events)) await childForms?.hydrate(pageContextId, events);
+    ids.push(pageContextId);
+  }
+  return ids.flatMap(id => {
+    const ctx = repo.get(id);
+    return ctx ? [{ pageContextId: id, caption: ctx.caption, pageType: ctx.pageType }] : [];
+  });
 }
 
 /**

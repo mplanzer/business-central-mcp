@@ -1,4 +1,3 @@
-import { v4 as uuid } from 'uuid';
 import { ok, err, isErr, type Result } from '../core/result.js';
 import { InvalidBookmarkError,
   ProtocolError,
@@ -25,7 +24,7 @@ import { currentRowCellPath } from '../protocol/form-node.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
 import { actions as treeActions, repeaters as treeRepeaters, groupVisibility as treeGroupVisibility, cues as treeCues, addIns as treeAddIns, plainCaption, fields as treeFields, resolveField, resolveColumn, unresolvedName, columnName, fieldName, type KeyBy, type NameMatch } from '../protocol/form-views.js';
 import { classifyWizardNav } from '../protocol/wizard-classify.js';
-import { extractValidationErrors } from '../protocol/mutation-result.js';
+import { extractValidationErrors, registerOpenedPages } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
 
@@ -642,25 +641,8 @@ export class ActionService {
     openedPagePrefix: string,
     controlPath: string,
   ): Promise<Result<ActionResult, ProtocolError>> {
-    // Register any newly-opened ownerless forms as their own page contexts.
-    // Actions like "Dimensions" / "Ledger Entries" / "New" open a page as a
-    // top-level FormCreated (no parentFormId). The event router deliberately
-    // does NOT graft these onto the source page, so without an explicit
-    // registration the new form would be unaddressable and unclosable.
-    // Mirrors NavigationService.drillDown.
-    for (const event of events) {
-      if (event.type !== 'FormCreated') continue;
-      if (event.parentFormId) continue;
-      if (event.formId === form.formId) continue;
-      if (this.repo.getByFormId(event.formId)) continue;
-      const newPcId = `session:page:${openedPagePrefix}:${uuid().substring(0, 8)}`;
-      this.repo.create(newPcId, event.formId);
-      this.repo.applyToPage(newPcId, events);
-      // Discover + load the opened page's child forms (lines subpage, FactBoxes)
-      // so an action-opened document (e.g. a drilled ledger/document) exposes its
-      // 'lines' section, matching bc_open_page. Without this it had 'header' only.
-      await this.childFormHydration.hydrate(newPcId, events);
-    }
+    // Actions like "Dimensions" / "Ledger Entries" / "New" open a page of its own.
+    await registerOpenedPages(this.repo, openedPagePrefix, events, this.childFormHydration);
 
     // Check for dialog
     const dialogEvent = events.find(e => e.type === 'DialogOpened');

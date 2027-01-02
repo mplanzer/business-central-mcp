@@ -143,7 +143,7 @@ async function main() {
       closePage: new ClosePageOperation(pageService, pageContextRepo, filterService),
       searchPages: new SearchPagesOperation(searchService),
       navigate: new NavigateOperation(navigationService, pageContextRepo),
-      respondDialog: new RespondDialogOperation(s, pageContextRepo, downloadService),
+      respondDialog: new RespondDialogOperation(s, pageContextRepo, downloadService, actionService.childFormHydration),
       switchCompany: new SwitchCompanyOperation(s, pageContextRepo, logger),
       listCompanies: new ListCompaniesOperation(pageService, dataService, () => s.companyName, logger),
       runReport: new RunReportOperation(s, pageContextRepo, downloadService),
