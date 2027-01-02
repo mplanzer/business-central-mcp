@@ -201,7 +201,14 @@ export class FormProjection {
       const cur = changes['Data.CurrentBookmark'];
       (nodeChanges as Record<string, unknown>).bookmark = typeof cur === 'string' && cur ? cur : undefined;
     }
+    if (typeof changes['Data.Rows.CanReadRowsBackward'] === 'boolean') (nodeChanges as Record<string, unknown>).rowsAbove = changes['Data.Rows.CanReadRowsBackward'];
     if ('HasFiltersApplied' in changes && typeof changes.HasFiltersApplied === 'boolean') (nodeChanges as Record<string, unknown>).hasFiltersApplied = changes.HasFiltersApplied;
+
+    // A filter value BC cannot use is a validation result on the filter control; an empty list withdraws it.
+    if (Array.isArray(changes.ValidationResults) && buildPathIndex(form.root).get(event.controlPath)?.type === 'filc') {
+      const [first] = changes.ValidationResults as Array<{ Description?: unknown } | undefined>;
+      (nodeChanges as Record<string, unknown>).filterRefusal = first ? (typeof first.Description === 'string' ? first.Description : '') : undefined;
+    }
 
     // Option fields: BC echoes the selected index as CurrentIndex. When a
     // SaveValue echoes only StringValue (no CurrentIndex), the build-time

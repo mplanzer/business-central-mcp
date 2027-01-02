@@ -306,12 +306,16 @@ function buildRepeater(obj: Record<string, unknown>, controlPath: string): Repea
   // (LogicalControlSerializer, written once the binding manager is filled); later moves
   // arrive as a `Data.CurrentBookmark` PropertyChanged on the repeater.
   const repProps = readProperties(obj);
-  const data = obj.Data as { CurrentBookmark?: unknown } | undefined;
+  const data = obj.Data as { CurrentBookmark?: unknown; Rows?: { CanReadRowsBackward?: unknown } } | undefined;
   const currentBookmark = typeof data?.CurrentBookmark === 'string' && data.CurrentBookmark ? data.CurrentBookmark : undefined;
   return {
     type: 'rc',
     controlPath,
-    properties: currentBookmark ? { ...repProps, bookmark: currentBookmark } : repProps,
+    properties: {
+      ...repProps,
+      ...(currentBookmark ? { bookmark: currentBookmark } : {}),
+      ...(data?.Rows?.CanReadRowsBackward === true ? { rowsAbove: true } : {}),
+    },
     columns,
     children,
     ...(rowActions.length > 0 ? { rowActions } : {}),

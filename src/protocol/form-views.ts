@@ -240,6 +240,14 @@ export function filterControlPath(root: FormNode): string | null {
   return null;
 }
 
+/** Why BC could not use the form's filter, or undefined. Its list is then empty and must not be scrolled. */
+export function filterRefusal(root: FormNode): { controlPath: string; message: string; severity: string } | undefined {
+  for (const n of walkTree(root)) {
+    if (n.type === 'filc' && n.properties.filterRefusal !== undefined) return { controlPath: n.controlPath, message: n.properties.filterRefusal, severity: 'Warning' };
+  }
+  return undefined;
+}
+
 export interface CueView {
   /** Caption of the parent stackgc (e.g. "Ongoing Sales"). May be empty. */
   readonly groupCaption: string;

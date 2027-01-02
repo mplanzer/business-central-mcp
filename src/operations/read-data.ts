@@ -7,7 +7,7 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, filterRefusal, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
 import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
@@ -61,6 +61,15 @@ export interface ReadDataOutput {
    */
   dialogsOpened?: OpenedDialog[];
 }
+
+/** BC's page of a list, in rows (live BC Online 29.2: 49 or 50). */
+const ROWS_PER_PAGE = 50;
+/**
+ * Pages to scroll back in one request. BC takes any number, but works it off before it answers:
+ * 20 pages (980 rows) took about 3 s, 200 pages got no answer within 20 s and the session was
+ * given up (live BC Online 29.2, page 20 with 5640 rows).
+ */
+const PAGES_BACK = 20;
 
 export class ReadDataOperation {
   constructor(
@@ -137,25 +146,15 @@ export class ReadDataOperation {
 
     // For repeater-bearing sections, materialize rows up to the requested range
     // so the resulting Section.rows reflects the slice the caller asked for.
-    if (input.range) {
-      // One row past the range tells whether more exist (BC never sends a total:
-      // LogicalControlObserver.GetChangedPropertyValue has no case for TotalRowCount).
-      const needed = input.range.offset + input.range.limit + 1;
-      // readRows err is benign here -- buildSection below produces a clearer
-      // "Section '<id>' not found" diagnostic for the same root causes.
-      const loaded = this.dataService.readRows(input.pageContextId, input.section);
-      if (isOk(loaded)) {
-        let rowsLen = loaded.value.length;
-        while (rowsLen < needed && !awaitsAnswer(answers)) {
-          const from = answers.length;
-          const scrollResult = await this.dataService.scrollRepeater(input.pageContextId, 1, input.section, answers);
-          const raised = raisedError(answers.slice(from));
-          if (raised) return err(raised);
-          if (!isOk(scrollResult)) break;
-          if (scrollResult.value.length <= rowsLen) break;
-          rowsLen = scrollResult.value.length;
-        }
-      }
+    // After a filter or a clear the rows start at the top too, as many as BC answered with.
+    let range = input.range;
+    if (!range && (input.clearFilters || input.filters?.length) && this.rowsAbove(input)) {
+      const shown = this.dataService.readRows(input.pageContextId, input.section);
+      range = { offset: 0, limit: (isOk(shown) && shown.value.length) || ROWS_PER_PAGE };
+    }
+    if (range) {
+      const loaded = await this.loadRows(input, range, answers);
+      if (isErr(loaded)) return loaded;
     }
 
     // Re-fetch the context AFTER applyFilters / scrollRepeater. The repo
@@ -276,11 +275,11 @@ export class ReadDataOperation {
       };
     }
 
-    if (input.range && materialized.rows) {
-      const end = input.range.offset + input.range.limit;
+    if (range && materialized.rows) {
+      const end = range.offset + range.limit;
       materialized = {
         ...materialized,
-        rows: materialized.rows.slice(input.range.offset, end),
+        rows: materialized.rows.slice(range.offset, end),
         hasMore: materialized.rows.length > end,
       };
     }
@@ -298,6 +297,9 @@ export class ReadDataOperation {
 
     const { dialogsOpened, messages } = await collectAnswers(this.repo, input.pageContextId, answers);
     const validationWarnings = fieldMessages(extractValidationErrors(answers), this.repo, input.keyBy);
+    // Set by an earlier call: say again why the list is empty.
+    const refused = materialized.rows && this.refusedFilter(input);
+    if (refused && !validationWarnings.some(w => w.message === refused.message)) validationWarnings.push(refused);
     return ok({
       section: materialized,
       stateVersion: ctx.generation,
@@ -306,5 +308,62 @@ export class ReadDataOperation {
       ...(validationWarnings.length > 0 ? { validationWarnings } : {}),
       ...(dialogsOpened.length > 0 ? { dialogsOpened } : {}),
     });
+  }
+
+  /** The filter BC could not use on the section's list, or undefined. */
+  private refusedFilter(input: ReadDataInput): ReturnType<typeof filterRefusal> {
+    const ctx = this.repo.get(input.pageContextId);
+    const resolved = ctx && resolveSection(ctx, input.section);
+    return resolved && !('error' in resolved) && resolved.repeater ? filterRefusal(resolved.form.root) : undefined;
+  }
+
+  private rowsAbove(input: ReadDataInput): boolean {
+    const ctx = this.repo.get(input.pageContextId);
+    const resolved = ctx && resolveSection(ctx, input.section);
+    return !!resolved && !('error' in resolved) && resolved.repeater?.properties.rowsAbove === true;
+  }
+
+  /**
+   * Load the section's rows from the first one down to the end of `range`. BC shows a window of the
+   * list: when a filter leaves out the current row of a list that was read further down, or a page
+   * is opened by bookmark, the window starts further down and the rows above it come only by
+   * scrolling back (live BC Online 29.2, page 16: 50 of 246 rows after a filter; a Refresh does not
+   * help). Nothing is sent after a filter BC could not use: a ScrollRepeater then fails with
+   * InvalidOperationException and BC ends the session (same server).
+   */
+  private async loadRows(input: ReadDataInput, range: { offset: number; limit: number }, answers: BCEvent[]): Promise<Result<void, BCError>> {
+    // An unknown section: buildSection says so.
+    const loaded = this.dataService.readRows(input.pageContextId, input.section);
+    if (isErr(loaded) || this.refusedFilter(input)) return ok(undefined);
+    let count = loaded.value.length;
+    /** True when BC added rows and waits for no answer. */
+    const scroll = async (delta: number): Promise<Result<boolean, BCError>> => {
+      const from = answers.length;
+      const scrolled = await this.dataService.scrollRepeater(input.pageContextId, delta, input.section, answers);
+      const raised = raisedError(answers.slice(from));
+      if (raised) return err(raised);
+      // Not "the list ends here": the rows would look complete.
+      if (isErr(scrolled)) return scrolled;
+      const grew = scrolled.value.length > count;
+      count = scrolled.value.length;
+      return ok(grew && !awaitsAnswer(answers));
+    };
+    let more = !awaitsAnswer(answers);
+    while (more && this.rowsAbove(input)) {
+      const back = await scroll(-PAGES_BACK);
+      if (isErr(back)) return back;
+      more = back.value;
+    }
+    if (awaitsAnswer(answers)) return ok(undefined);
+    // One row past the range tells whether more exist (BC never sends a total:
+    // LogicalControlObserver.GetChangedPropertyValue has no case for TotalRowCount).
+    const needed = range.offset + range.limit + 1;
+    more = true;
+    while (more && count < needed) {
+      const next = await scroll(1);
+      if (isErr(next)) return next;
+      more = next.value;
+    }
+    return ok(undefined);
   }
 }

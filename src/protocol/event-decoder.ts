@@ -47,7 +47,8 @@ function normalizeMessageType(raw: unknown): MessageToShowEvent['messageType'] {
  * A DataLoaded for each of a form's own repeaters whose rows BC put inline in the control
  * tree (`rc.Data.Rows.LoadedRows`). BC writes them when the repeater's BindingManager is
  * already filled at serialization (decompiled `LogicalControlSerializer.WriteDataProperty`),
- * which is the case for a list page AL shows with RunModal: no DataLoaded follows, and a
+ * which is the case for a page opened on a record of its list (live BC Online 29.2, page 38 by
+ * bookmark) and for a list page AL shows with RunModal: no DataLoaded follows, and a
  * LoadForm is a no-op (`LoadFormInteraction.CanLoadData`: already DataLoaded). Live cronus291:
  * page 31 opened by "Select items..." arrives as DialogToShow with 49 inline rows (#59).
  * Paths are raw Children indices, as in `buildFormTree`; a hosted part (nested lf) is its
@@ -231,10 +232,12 @@ export class EventDecoder {
     const eventData = (params[1] ?? {}) as Record<string, unknown>;
 
     switch (eventName) {
-      case SESSION_EVENTS.FormToShow:
-        events.push({ type: 'FormCreated', formId: (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string, parentFormId: (eventData.ParentForm ?? eventData.parentForm) as string | undefined, isReload: (eventData.IsReload ?? false) as boolean, controlTree: eventData } satisfies FormCreatedEvent);
-        events.push(...inlineNotifications(eventData));
+      case SESSION_EVENTS.FormToShow: {
+        const formId = (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string;
+        events.push({ type: 'FormCreated', formId, parentFormId: (eventData.ParentForm ?? eventData.parentForm) as string | undefined, isReload: (eventData.IsReload ?? false) as boolean, controlTree: eventData } satisfies FormCreatedEvent);
+        events.push(...inlineRows(formId, eventData), ...inlineNotifications(eventData));
         break;
+      }
       case SESSION_EVENTS.DialogToShow: {
         const dialogFormId = (eventData.ServerId ?? eventData.formId ?? eventData.FormId ?? '') as string;
         events.push({ type: 'DialogOpened', formId: dialogFormId, ownerFormId: (eventData.OwnerForm ?? eventData.ownerForm) as string | undefined, controlTree: withDialogHint(eventData) } satisfies DialogOpenedEvent);

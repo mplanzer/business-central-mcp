@@ -36,6 +36,17 @@ export interface NodeProperties {
   readonly controlIdentifier?: string;
   readonly bookmark?: string;
   readonly hasFiltersApplied?: boolean;
+  /**
+   * On a repeater: BC has rows above the loaded ones (wire `Data.Rows.CanReadRowsBackward`). True when
+   * a page opens on a record in the middle of its list, and when a list that was read to its end is
+   * filtered or cleared: BC keeps its place at the end and loads the last rows.
+   */
+  readonly rowsAbove?: boolean;
+  /**
+   * On a filter control: why BC could not use the filter (its `ValidationResults` text). The list is
+   * then empty, and a ScrollRepeater on it ends the session.
+   */
+  readonly filterRefusal?: string;
   /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
   readonly flowField?: true;
   /**
