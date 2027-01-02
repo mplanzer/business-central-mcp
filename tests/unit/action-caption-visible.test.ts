@@ -24,7 +24,7 @@ function wizard(): PageContextRepository {
 describe('ActionService caption match', () => {
   it('invokes the visible action when a hidden one shares its caption', async () => {
     const invoke = vi.fn(async (_i: { controlPath?: string }) => ok([{ type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] } as unknown as BCEvent]));
-    const svc = new ActionService({ invoke, invokeSequence: vi.fn() } as never, wizard(), logger);
+    const svc = new ActionService({ validationErrorsOn: () => [], invoke, invokeSequence: vi.fn() } as never, wizard(), logger);
     const r = await svc.executeAction('pc:w', 'Next');
     expect(r.ok).toBe(true);
     expect(invoke.mock.calls[0]![0]).toMatchObject({ type: 'InvokeAction', controlPath: 'server:c[1]/c[0]' });

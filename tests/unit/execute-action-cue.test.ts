@@ -35,7 +35,7 @@ describe('ActionService.executeOnCue', () => {
 
     const sentInteractions: any[] = [];
     const session: any = {
-      invoke: vi.fn(async (interaction: any) => {
+      validationErrorsOn: () => [], invoke: vi.fn(async (interaction: any) => {
         sentInteractions.push(interaction);
         return ok([]);
       }),
@@ -69,7 +69,7 @@ describe('ActionService.executeOnCue', () => {
       controlTree: { t: 'lf', ServerId: 'cp', PageType: 3, Children: [] },
       isSubForm: false, isPart: true,
     });
-    const session: any = { invoke: vi.fn() };
+    const session: any = { validationErrorsOn: () => [], invoke: vi.fn() };
     const logger: any = { info() {}, debug() {}, warn() {}, error() {} };
     const svc = new ActionService(session, repo, logger);
     const ctx = repo.get('pc:1')!;
@@ -103,7 +103,7 @@ describe('ActionService.executeOnCue', () => {
       },
       isSubForm: false, isPart: true,
     });
-    const session: any = { invoke: vi.fn() };
+    const session: any = { validationErrorsOn: () => [], invoke: vi.fn() };
     const logger: any = { info() {}, debug() {}, warn() {}, error() {} };
     const svc = new ActionService(session, repo, logger);
     const ctx = repo.get('pc:1')!;
@@ -141,7 +141,7 @@ describe('ActionService.executeOnCue', () => {
     // Mock the DrillDown response: BC echoes a FormCreated for the new list page
     // (ownerless — not a child of any existing form), plus an InvokeCompleted.
     const session: any = {
-      invoke: vi.fn(async () => ok([
+      validationErrorsOn: () => [], invoke: vi.fn(async () => ok([
         {
           type: 'FormCreated', formId: 'newList', isReload: false,
           controlTree: { t: 'lf', ServerId: 'newList', PageType: 1, Caption: 'Sales Quotes', Children: [] },

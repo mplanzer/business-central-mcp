@@ -44,7 +44,7 @@ function listAndCard(): PageContextRepository {
 const names = (repo: PageContextRepository) => buildSection(repo.get('list')!, 'header')!.rows!.map(r => r.cells['Name']);
 
 function sessionAnswering(events: BCEvent[]): BCSession {
-  return { invoke: vi.fn(async () => ok(events)), removeOpenForm: vi.fn() } as unknown as BCSession;
+  return { validationErrorsOn: () => [], invoke: vi.fn(async () => ok(events)), removeOpenForm: vi.fn() } as unknown as BCSession;
 }
 
 describe('changes BC sends for another open page', () => {
@@ -111,7 +111,7 @@ describe('changes BC sends for another open page', () => {
       { type: 'FormCreated', formId: 'NEW', isReload: false, controlTree: { t: 'lf', ServerId: 'NEW', PageType: 0, Caption: 'New card', Children: [] } },
       done,
     ] as BCEvent[];
-    const session = { invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'InvokeAction' ? opened : [done])) } as unknown as BCSession;
+    const session = { validationErrorsOn: () => [], invoke: vi.fn(async (i: { type: string }) => ok(i.type === 'InvokeAction' ? opened : [done])) } as unknown as BCSession;
 
     const r = await new NavigationService(session, repo, createNullLogger()).drillDown('list', 'B-old');
 

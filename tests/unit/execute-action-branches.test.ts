@@ -426,7 +426,7 @@ describe('ActionService.executeAction — selection descriptor (atomic path)', (
 
   function makeSession() {
     return {
-      invoke: vi.fn(async () => ok(invokeCompletedEvents())),
+      validationErrorsOn: () => [], invoke: vi.fn(async () => ok(invokeCompletedEvents())),
       invokeSequence: vi.fn(async (_interactions: unknown[], ..._rest: unknown[]) => ok(invokeCompletedEvents())),
     };
   }
@@ -527,7 +527,7 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
 
   function makeSession() {
     return {
-      invoke: vi.fn(async () => ok(invokeCompletedEvents())),
+      validationErrorsOn: () => [], invoke: vi.fn(async () => ok(invokeCompletedEvents())),
       invokeSequence: vi.fn(async (_interactions: unknown[], ..._rest: unknown[]) => ok(invokeCompletedEvents())),
     };
   }
@@ -595,7 +595,7 @@ describe('ActionService.executeAction — multi-row selection gate (BC-disabled 
       controlTree: { t: 'lf', ServerId: 'confirm-1', Caption: 'Delete the 3 records?', Children: [] },
     } as BCEvent;
     const session = {
-      invoke: vi.fn(async () => ok(invokeCompletedEvents())),
+      validationErrorsOn: () => [], invoke: vi.fn(async () => ok(invokeCompletedEvents())),
       invokeSequence: vi.fn(async () => ok([...invokeCompletedEvents(), dialogEvent])),
     };
     const svc = new ActionService(session as any, makeRepoWithDelete(false), logger);
@@ -679,7 +679,7 @@ describe('ActionService.executeAction — well-known system action the page does
 
   function makeSession(events: BCEvent[] = [completed]) {
     return {
-      invoke: vi.fn(async (_interaction: unknown, ..._rest: unknown[]) => ok(events)),
+      validationErrorsOn: () => [], invoke: vi.fn(async (_interaction: unknown, ..._rest: unknown[]) => ok(events)),
       invokeSequence: vi.fn(async (_interactions: unknown[], ..._rest: unknown[]) => ok(events)),
     };
   }

@@ -597,6 +597,21 @@ export class ActionService {
       return err(new ActionDisabledError(actionToCheck));
     }
 
+    // While the page holds a rejected value BC can skip an action without a word, its Enabled flag
+    // still true: live BC Online 29.2, a rejected line Quantity on Sales Order 42, then Reopen or
+    // Statistics, answered with the completion alone, no Result, and the order stayed released.
+    // Such an answer alone proves nothing (an AL action can have no visible effect), so it counts
+    // only together with the rejected value, on the page itself or on one of its parts.
+    if (showsNothingRan(events, replyStart)) {
+      const held = this.rejectedFields(pageContextId);
+      if (held.length > 0) {
+        const named = held.filter(n => n !== '');
+        const where = named.length > 0 ? named.map(n => `'${n}'`).join(', ') : 'A field';
+        const caption = actionToCheck ?? plainCaption(treeActions(sentForm.root).find(a => a.controlPath === controlPath)?.properties.caption ?? '');
+        return err(new ActionDisabledError(caption || String(systemAction), `BC did not run ${caption ? `'${caption}'` : 'the action'}: it answered with nothing while the page holds a value it rejected (${where}). Correct that value with bc_write_data, or discard it with Refresh, then run the action again.`));
+      }
+    }
+
     return this.finishInvoke(pageContextId, form, events, systemAction, openedPagePrefix, controlPath);
   }
 
@@ -631,6 +646,24 @@ export class ActionService {
     this.repo.applyToPage(pageContextId, result.value);
     const done = await this.finishInvoke(pageContextId, form, result.value, 0, 'addin', node.controlPath);
     return isErr(done) ? done : ok({ ...done.value, addInPath: node.controlPath, addInName: node.addInName });
+  }
+
+  /** The fields and columns of the page and its parts that hold a value BC rejected, by caption ('' when unknown). */
+  private rejectedFields(pageContextId: string): string[] {
+    const forms = this.repo.get(pageContextId)?.forms;
+    if (!forms) return [];
+    return [...new Set([...forms].flatMap(([formId, form]) => this.session.validationErrorsOn(formId).map(({ controlPath }) => {
+      if (controlPath === undefined) return '';
+      const field = treeFields(form.root).find(f => f.controlPath === controlPath);
+      if (field) return fieldName(field);
+      // A row's cell comes as {repeater}/cr/c[N] or {repeater}/dv[R]/c[N].
+      const cell = controlPath.replace(/\/dv\[\d+\](?=\/)/, '/cr');
+      for (const r of treeRepeaters(form.root).values()) {
+        const col = r.columns.find(c => currentRowCellPath(r, c) === cell);
+        if (col) return columnName(col);
+      }
+      return '';
+    })))];
   }
 
   /** After an invoke whose events are applied: register opened pages, find the dialog. */

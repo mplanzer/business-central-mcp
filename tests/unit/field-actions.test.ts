@@ -172,7 +172,7 @@ describe('ActionService.executeFieldAction', () => {
       },
     });
     const sent: any[] = [];
-    const session: any = { invoke: vi.fn(async (i: any) => { sent.push(i); return ok([] as BCEvent[]); }) };
+    const session: any = { validationErrorsOn: () => [], invoke: vi.fn(async (i: any) => { sent.push(i); return ok([] as BCEvent[]); }) };
     return { repo, sent, svc: new ActionService(session, repo, logger) };
   }
 
@@ -218,7 +218,7 @@ describe('ActionService.executeFieldAction', () => {
 
   it('registers a page the drill-down opens and lists it in openedPages', async () => {
     const { repo } = setup();
-    const session: any = { invoke: vi.fn(async () => ok([
+    const session: any = { validationErrorsOn: () => [], invoke: vi.fn(async () => ok([
       { type: 'FormCreated', formId: 'LE', controlTree: { t: 'lf', ServerId: 'LE', PageType: 1, Caption: 'Customer Ledger Entries', Children: [] } },
       { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] },
     ] as BCEvent[])) };

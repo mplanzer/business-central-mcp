@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `bc_execute_action` reported success when BC skipped an action because the page, or its lines, held a
+  rejected value: after a refused quantity on a released order, "Reopen" answered `success: true` and
+  the order stayed released. It is `ACTION_DISABLED` now and names the field to correct.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

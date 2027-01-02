@@ -18,7 +18,7 @@ function makeService() {
     controlTree: { t: 'lf', ServerId: 'F1', PageType: 1, Children: [{ t: 'ac', Caption: 'Run N&ext Test' }] },
   } as BCEvent]);
   const invoke = vi.fn().mockResolvedValue(ok([]));
-  return { service: new ActionService({ invoke, invokeSequence: invoke } as any, repo, logger), invoke };
+  return { service: new ActionService({ validationErrorsOn: () => [], invoke, invokeSequence: invoke } as any, repo, logger), invoke };
 }
 
 describe('action caption access keys', () => {

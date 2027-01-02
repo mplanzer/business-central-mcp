@@ -53,7 +53,7 @@ describe('ActionService.executeWizardNav', () => {
   it('invokes the visible footer action, not the hidden action-bar copy', async () => {
     const invoke = vi.fn(async () => ok([{ type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[]));
     const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
-    const service = new ActionService({ invoke } as any, makeRepo(), logger);
+    const service = new ActionService({ validationErrorsOn: () => [], invoke } as any, makeRepo(), logger);
 
     const result = await service.executeWizardNav('pc:wiz', 'next');
 
@@ -66,7 +66,7 @@ describe('ActionService.executeWizardNav', () => {
     const invoke = vi.fn();
     const logger = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} };
     const repo = makeListRepo();
-    const service = new ActionService({ invoke } as any, repo, logger);
+    const service = new ActionService({ validationErrorsOn: () => [], invoke } as any, repo, logger);
 
     const result = await service.executeWizardNav('pc:list', 'finish');
 

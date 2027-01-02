@@ -64,6 +64,7 @@ function rig(steps: Step[], deleteIsEnabled = false, deleteOnRepeater = false, r
         { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }], ...(deleteOnRepeater || rowMenuDelete ? { HeaderActions: [del] } : {}) },
         ...(deleteOnRepeater ? [] : [del]),
         { t: 'ac', SystemAction: 30, Caption: 'Refresh', Enabled: false },
+        { t: 'ac', SystemAction: 0, Caption: 'Re&open' },
       ],
     },
   } as BCEvent]);
@@ -225,5 +226,33 @@ describe('state order and errors behind the verdict (review of #89)', () => {
     session.addOpenForm('F1');
     const r = await svc.executeAction('pc:1', 'Delete');
     expect(r.ok && r.value.events.filter(e => e.type === 'FormClosed')).toEqual([{ type: 'FormClosed', formId: 'F1', pushed: true }]);
+  });
+});
+
+// Live BC Online 29.2, Sales Order 42: with a rejected Quantity on a line, Reopen and Statistics
+// (custom actions, Enabled true all along) came back as the completion alone and did nothing.
+describe('an action BC skips while the page holds a rejected value', () => {
+  const results = (items: unknown[]) => change({ ValidationResults: items });
+  const rejected = results([{ Id: 1, Severity: 'Error', Description: 'abc is not a number', OriginatingControl: { formId: 'F1', controlPath: 'server:c[0]/cr/c[0]' } }]);
+  const held = async (steps: Step[]) => {
+    const r = rig([{ reply: [rejected] }, ...steps]);
+    await r.session.invoke({ type: 'SaveValue', formId: 'F1', controlPath: 'server:c[0]/cr/c[0]', newValue: 'abc' }, e => e.type === 'InvokeCompleted');
+    return r;
+  };
+
+  it('is an error that names the field, not a success', async () => {
+    const { svc } = await held([{ post: [factboxRefresh()] }]);
+    const r = await svc.executeAction('pc:1', 'Reopen');
+    expect(code(r)).toBe('ACTION_DISABLED');
+    expect(!r.ok && r.error.message).toMatch(/BC did not run 'Reopen'.*\('No\.'\)/);
+  });
+
+  it('is a success once the reply shows anything, or when the page holds no rejected value', async () => {
+    expect(code(await (await held([{ reply: [change({ Caption: 'Open' })] }])).svc.executeAction('pc:1', 'Reopen'))).toBe('ok');
+    expect(code(await (await held([{ reply: [dialogToShow()] }])).svc.executeAction('pc:1', 'Reopen'))).toBe('ok');
+    expect(code(await rig([{}]).svc.executeAction('pc:1', 'Reopen'))).toBe('ok');
+    const corrected = await held([{ reply: [results([])] }, {}]);
+    await corrected.session.invoke({ type: 'SaveValue', formId: 'F1', controlPath: 'server:c[0]/cr/c[0]', newValue: '5' }, e => e.type === 'InvokeCompleted');
+    expect(code(await corrected.svc.executeAction('pc:1', 'Reopen'))).toBe('ok');
   });
 });
