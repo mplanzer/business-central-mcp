@@ -154,12 +154,12 @@ describe('FilterService.clearFilters — interaction shape', () => {
 // cronus291, page 143). clearFilters therefore clears UserFilter and re-executes the filter
 // control, so the session stores empty filters too.
 describe('FilterService.clearFilters with a filter control (#57)', () => {
-  function makeFilteredList(repo: PageContextRepository) {
+  function makeFilteredList(repo: PageContextRepository, form: Record<string, unknown> = {}) {
     repo.create('pc:list', 'L1');
     repo.applyToPage('pc:list', [{
       type: 'FormCreated', formId: 'L1', isReload: false,
       controlTree: {
-        t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Posted Sales Invoices',
+        t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Posted Sales Invoices', ...form,
         Children: [
           { t: 'gc', Children: [] },
           { t: 'gc', Children: [] },
@@ -180,6 +180,43 @@ describe('FilterService.clearFilters with a filter control (#57)', () => {
       { type: 'Filter', formId: 'L1', controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: '' },
       { type: 'Filter', formId: 'L1', controlPath: 'server:c[2]', filterOperation: FilterOperation.Execute, filterColumnId: '', filterValue: '' },
     ]);
+  });
+
+  // Live BC Online 29.2: Customer 20000 > Ledger Entries (page 25) has its filter in the form JSON;
+  // clearing UserFilter removed it, and the list showed all customers. A filter BC saved from an
+  // earlier opening (#57, pages 22 and 143) comes as a change, with a filter line like the other one.
+  describe('on a list that opens filtered', () => {
+    const line: BCEvent = {
+      type: 'ControlInserted', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[2]', index: 1,
+      control: { t: 'flc', Caption: 'Show results:', LineType: 1, Children: [{ t: 'sec', StringValue: 'Customer No.' }, { t: 'fvc', StringValue: '20000' }] },
+    };
+    const saved: BCEvent = { type: 'PropertyChanged', formId: 'L1', refFormId: 'L1', controlPath: 'server:', changes: { UserFilter: 'Customer No. is 20000', HasSavedFilters: true, HasFiltersApplied: true } };
+    const cleared = async (json: Record<string, unknown>, opened: BCEvent[], filterFirst = false) => {
+      const repo = new PageContextRepository();
+      makeFilteredList(repo, json);
+      repo.applyToPage('pc:list', opened);
+      const session = makeSession();
+      const service = new FilterService(session as any, repo, createNullLogger());
+      if (filterFirst) {
+        session.invoke.mockResolvedValueOnce(ok([insertedLine('103293')]));
+        await service.applyFilters('pc:list', [{ column: 'No.', value: '103293' }]);
+        session.invoke.mockClear();
+      }
+      await service.clearFilters('pc:list');
+      return session.invoke.mock.calls.map(c => (c[0] as { controlPath: string }).controlPath);
+    };
+
+    it("keeps the opener's filter, also after a filter of ours", async () => {
+      const json = { UserFilter: 'Customer No. is 20000' };
+      expect(await cleared(json, [line])).toEqual(['server:c[2]', 'server:c[2]']);
+      expect(await cleared(json, [line], true)).toEqual(['server:c[2]', 'server:c[2]']);
+      expect(await cleared(json, [line, saved])).toEqual(['server:c[2]', 'server:c[2]']);
+    });
+
+    it('clears a saved filter', async () => {
+      expect(await cleared({}, [line, saved])).toEqual(['server:c[2]', 'server:', 'server:c[2]']);
+      expect(await cleared({ UserFilter: '' }, [line, saved])).toHaveLength(3);
+    });
   });
 
   it('refuses an empty filter value and sends nothing (BC ignores it)', async () => {

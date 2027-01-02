@@ -335,7 +335,7 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
     // An unnamed AL cuegroup arrives captioned with its control name ("Control2", live cronus29
     // Role Center 9022): that tells the reader nothing, so it is left out.
     out.cues = cueList.map(c => ({
-      name: c.caption,
+      name: c.name,
       value: c.value,
       ...(c.groupCaption && !/^Control\d+$/.test(c.groupCaption) ? { groupCaption: c.groupCaption } : {}),
       ...(c.synopsis ? { synopsis: c.synopsis } : {}),

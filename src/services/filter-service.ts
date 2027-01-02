@@ -368,10 +368,13 @@ export class FilterService {
     //   3. Execute on the filter control: raises FilterExecuted, so the session stores the
     //      now-empty filters and the page opens unfiltered next time.
     // Page-defined filters (SourceTableView, AL SetFilter) are not in UserFilter and stay.
+    // A list opened for a record (Ledger Entries of a customer) has that filter in UserFilter. Reset
+    // keeps it, and step 2 removed it: the list showed every customer's entries (live BC Online
+    // 29.2, page 25). No step 2 there.
     const steps: FilterInteraction[] = fpath
       ? [
           { type: 'Filter', formId, controlPath: fpath, filterOperation: FilterOperation.Reset },
-          { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: '' },
+          ...(resolved.form.root.properties.openedFiltered ? [] : [{ type: 'Filter' as const, formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: '' }]),
           { type: 'Filter', formId, controlPath: fpath, filterOperation: FilterOperation.Execute, filterColumnId: '', filterValue: '' },
         ]
       : [{ type: 'Filter', formId, controlPath: resolved.repeater.controlPath, filterOperation: FilterOperation.Reset }];

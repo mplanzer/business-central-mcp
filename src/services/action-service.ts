@@ -305,10 +305,10 @@ export class ActionService {
 
     const want = cueName.toLowerCase();
     const cueList = treeCues(form.root);
-    const cue = cueList.find((c) => c.caption.toLowerCase() === want);
+    const cue = cueList.find((c) => c.name.toLowerCase() === want);
     if (!cue) {
       return err(new ActionNotFoundError(`Cue '${cueName}' not found in section '${sectionId}'.`, {
-        availableCues: cueList.map((c) => c.caption),
+        availableCues: cueList.map((c) => c.name),
       }));
     }
     if (!cue.hasAction) {

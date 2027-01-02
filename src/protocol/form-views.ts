@@ -247,6 +247,8 @@ export interface CueView {
   readonly groupControlPath: string;
   /** Caption of the cue tile (e.g. "Sales Quotes"). */
   readonly caption: string;
+  /** What tools call the cue: its caption, `#2`, `#3`, ... added when an earlier cue of the form has the same one. */
+  readonly name: string;
   /** controlPath of the cue tile; pass to InvokeAction(DrillDown=120). */
   readonly controlPath: string;
   /** Display value (the count). Initially "0"; populated by PropertyChanged after LoadForm. */
@@ -272,6 +274,20 @@ export function cues(root: FormNode): readonly CueView[] {
   if (cached) return cached;
 
   const result: CueView[] = [];
+  const captions = new Set<string>();
+  const collect = (node: FormNode): void => {
+    if (isCueFieldNode(node)) captions.add((node.properties.caption ?? '').toLowerCase());
+    if ('children' in node && Array.isArray(node.children)) for (const child of node.children) collect(child);
+  };
+  collect(root);
+  const used = new Set<string>();
+  // A suffix never takes the name another cue has as its caption.
+  const nameOf = (caption: string): string => {
+    let name = caption;
+    for (let n = 2; used.has(name.toLowerCase()) || (name !== caption && captions.has(name.toLowerCase())); n++) name = `${caption}#${n}`;
+    used.add(name.toLowerCase());
+    return name;
+  };
 
   function visit(node: FormNode, parentGroup: { caption: string; controlPath: string } | null): void {
     if (isStackGroupNode(node)) {
@@ -284,6 +300,7 @@ export function cues(root: FormNode): readonly CueView[] {
         groupCaption: parentGroup.caption,
         groupControlPath: parentGroup.controlPath,
         caption: node.properties.caption ?? '',
+        name: nameOf(node.properties.caption ?? ''),
         controlPath: node.controlPath,
         value: node.properties.stringValue ?? '',
         hasAction: node.hasAction === true,

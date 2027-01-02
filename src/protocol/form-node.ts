@@ -36,6 +36,11 @@ export interface NodeProperties {
   readonly controlIdentifier?: string;
   readonly bookmark?: string;
   readonly hasFiltersApplied?: boolean;
+  /**
+   * The form arrived with a `UserFilter`: the filter its opener gave it, e.g. the customer of a list
+   * of related entries. Filters BC saved from an earlier opening come later, as a change (#57).
+   */
+  readonly openedFiltered?: true;
   /** The control's table field is a FlowField (wire `FieldClass: 1`, LogicalControlSerializer; Normal is omitted). */
   readonly flowField?: true;
   /**

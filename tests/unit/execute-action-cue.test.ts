@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { ActionService } from '../../src/services/action-service.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ok } from '../../src/core/result.js';
+import { buildSection } from '../../src/protocol/section-dto.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
 describe('ActionService.executeOnCue', () => {
@@ -164,5 +165,35 @@ describe('ActionService.executeOnCue', () => {
     expect(newPage).toBeDefined();
     expect(newPage!.pageContextId).not.toBe('pc:1');
     expect(newPage!.pageContextId.startsWith('session:page:cue:')).toBe(true);
+  });
+});
+
+// Live BC Online 29.2, Role Center 9027: E-Document Activities shows Processed twice, once for
+// outgoing and once for incoming documents. The second one could not be opened.
+describe('cues with the same caption', () => {
+  const cue = (Caption: string) => ({ t: 'stackc', Caption, StringValue: '1', HasAction: true });
+  function setup() {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1');
+    repo.applyToPage('pc:1', [{ type: 'FormCreated', formId: 'F1', isReload: false, controlTree: { t: 'lf', ServerId: 'F1', PageType: 3, Caption: 'Documents', Children: [
+      { t: 'stackgc', Caption: 'Outgoing', Children: [cue('Processed')] },
+      { t: 'stackgc', Caption: 'Incoming', Children: [cue('Processed'), cue('processed#2')] },
+    ] } } as BCEvent]);
+    const invoke = vi.fn(async (_i: unknown) => ok([]));
+    const logger = { info() {}, debug() {}, warn() {}, error() {} };
+    return { repo, invoke, svc: new ActionService({ invoke } as never, repo, logger) };
+  }
+
+  it('are listed under distinct names', () => {
+    const { repo } = setup();
+    expect(buildSection(repo.get('pc:1')!, 'header')!.cues!.map(c => [c.name, c.groupCaption])).toEqual([
+      ['Processed', 'Outgoing'], ['Processed#3', 'Incoming'], ['processed#2', 'Incoming'],
+    ]);
+  });
+
+  it.each([['Processed', 'server:c[0]/c[0]'], ['Processed#3', 'server:c[1]/c[0]'], ['Processed#2', 'server:c[1]/c[1]']])('%s opens its own tile', async (name, controlPath) => {
+    const { svc, invoke } = setup();
+    expect((await svc.executeOnCue('pc:1', 'header', name)).ok).toBe(true);
+    expect(invoke.mock.calls[0]![0]).toMatchObject({ controlPath });
   });
 });
