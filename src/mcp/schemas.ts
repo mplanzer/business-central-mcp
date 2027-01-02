@@ -259,15 +259,12 @@ export const RunTestsSchema = z.object({
  * z.toJSONSchema() cannot represent. All other schemas pass through directly.
  */
 export function toMcpJsonSchema(schema: z.ZodType): Record<string, unknown> {
-  // OpenPageSchema uses StringOrNumber with .transform() — use the safe variant
+  // OpenPageSchema uses StringOrNumber with .transform(): only that field is replaced, so every
+  // other parameter is published as it is accepted.
   if (schema === OpenPageSchema) {
-    const safe = z.object({
-      pageId: StringOrNumberInput.describe('Numeric BC page ID (e.g., 22 for Customer List, 21 for Customer Card). Use bc_search_pages to find IDs.'),
-      bookmark: z.string().optional().describe('Open the page to a specific record. Bookmarks come from list row results in bc_open_page or bc_read_data.'),
-      tenantId: z.string().optional().describe('BC tenant ID. Defaults to the server-configured tenant. Only needed in multi-tenant deployments.'),
-      keyBy: keyBySchema,
-    });
-    return z.toJSONSchema(safe) as Record<string, unknown>;
+    return z.toJSONSchema(OpenPageSchema.extend({
+      pageId: StringOrNumberInput.describe(OpenPageSchema.shape.pageId.description ?? ''),
+    })) as Record<string, unknown>;
   }
   // RunReportSchema uses StringOrNumber with .transform() — use the safe variant
   if (schema === RunReportSchema) {

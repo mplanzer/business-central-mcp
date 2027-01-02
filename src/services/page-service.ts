@@ -45,7 +45,7 @@ export class PageService {
 
   async openPage(pageId: string, options?: { bookmark?: string; tenantId?: string }): Promise<Result<OpenedPageContext, BCError>> {
     const tenantId = options?.tenantId ?? this.session.boundTenantId;
-    let query = `page=${pageId}&tenant=${tenantId}`;
+    let query = `page=${pageId}&tenant=${encodeURIComponent(tenantId)}`;
     if (options?.bookmark) {
       query += `&bookmark=${encodeURIComponent(options.bookmark)}`;
     }

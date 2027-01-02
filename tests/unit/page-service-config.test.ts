@@ -1,4 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
+import { err } from '../../src/core/result.js';
+import { ProtocolError } from '../../src/core/errors.js';
+import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { PageService, DEFAULT_AUTO_LOAD_SECTIONS } from '../../src/services/page-service.js';
 
 describe('PageService autoLoadSections config', () => {
@@ -36,4 +39,13 @@ describe('PageService autoLoadSections config', () => {
     });
     expect((skipAll as any).autoLoadSections).toEqual([]);
   });
+});
+
+it('a tenantId cannot add parameters to the OpenForm query', async () => {
+  const invoke = vi.fn(async (_interaction: { query: string }) => err(new ProtocolError('stop')));
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+  const service = new PageService({ invoke, boundTenantId: 'default' } as never, new PageContextRepository(), logger);
+  await service.openPage('22', { tenantId: 'default&page=21' });
+  await service.openPage('22');
+  expect(invoke.mock.calls.map(c => c[0].query)).toEqual(['page=22&tenant=default%26page%3D21', 'page=22&tenant=default']);
 });
