@@ -87,6 +87,20 @@ describe('DownloadService.capture', () => {
     }
   });
 
+  it('never replaces a file of the same name, in one call or a later one', async () => {
+    const testDir = mkdtempSync(join(tmpdir(), 'dl-test-'));
+    try {
+      let n = 0;
+      const svc = new DownloadService(fakeHttp(async () => ({ bytes: Buffer.from(`content ${++n}`), contentType: 'application/pdf', fileName: 'Customers.pdf' })), BASE, { ...LIMITS, dir: testDir }, logger);
+      const downloads = [...(await svc.capture([dl('a'), dl('b')])).downloads, ...(await svc.capture([dl('c')])).downloads];
+      expect(downloads.map(d => d.fileName)).toEqual(['Customers.pdf', 'Customers (1).pdf', 'Customers (2).pdf']);
+      expect(downloads.map(d => readFileSync(d.savedPath!, 'utf8'))).toEqual(['content 1', 'content 2', 'content 3']);
+      expect(downloads.map(d => basename(d.savedPath!))).toEqual(downloads.map(d => d.fileName));
+    } finally {
+      rmSync(testDir, { recursive: true, force: true });
+    }
+  });
+
   it('handles disk write failure gracefully, still returns inline bytes', async () => {
     const unwritableDir = join(tmpdir(), `dl-unwritable-${Date.now()}.txt`);
     writeFileSync(unwritableDir, 'x');

@@ -46,6 +46,17 @@ const CONTENT_TYPE_BY_EXT: Record<string, string> = {
 /** The caller's input, refused before anything is sent to BC. */
 const refuse = (path: string, message: string) => err(new InputValidationError([{ path, message }]));
 
+/**
+ * Buffer.from never throws: it skips what is not base64 and decodes the rest, so a damaged file
+ * would reach BC. Line breaks, a missing padding and the URL-safe alphabet are fine.
+ */
+function isBase64(text: string): boolean {
+  const compact = text.replace(/\s+/g, '');
+  const data = compact.replace(/={1,2}$/, '');
+  return data.length > 0 && /^[A-Za-z0-9+/_-]+$/.test(data) && data.length % 4 !== 1
+    && (data.length === compact.length || compact.length % 4 === 0);
+}
+
 export class UploadFileOperation {
   constructor(
     private readonly uploadService: UploadService,
@@ -66,11 +77,8 @@ export class UploadFileOperation {
       fileName = input.fileName ?? basename(input.path);
     } else if (input.base64) {
       if (!input.fileName) return refuse('fileName', '`fileName` is required when uploading via `base64`.');
-      try {
-        bytes = Buffer.from(input.base64, 'base64');
-      } catch {
-        return refuse('base64', '`base64` is not valid base64 content.');
-      }
+      if (!isBase64(input.base64)) return refuse('base64', '`base64` is not valid base64 content. Nothing was uploaded.');
+      bytes = Buffer.from(input.base64, 'base64');
       fileName = input.fileName;
     } else {
       return refuse('path', 'Provide exactly one of `path` or `base64`.');

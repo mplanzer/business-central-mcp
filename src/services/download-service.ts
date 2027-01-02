@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { join, extname } from 'node:path';
+import { join, extname, basename } from 'node:path';
 import type { Logger } from '../core/logger.js';
 import type { BCConfig } from '../core/config.js';
 import type { BCEvent } from '../protocol/types.js';
@@ -40,6 +40,21 @@ function sanitizeFileName(name: string): string {
     .replace(/\.\.+/g, '_')
     .replace(/[\x00-\x1f]/g, '');
   return cleaned === '' || /^\.+$/.test(cleaned) ? '' : cleaned;
+}
+
+/** Write a file without replacing one: BC names every export of a page alike. A taken name gets " (1)", " (2)", ... */
+function writeNewFile(dir: string, fileName: string, bytes: Buffer): string {
+  const ext = extname(fileName);
+  const stem = fileName.slice(0, fileName.length - ext.length);
+  for (let n = 0; ; n++) {
+    const path = join(dir, n === 0 ? fileName : `${stem} (${n})${ext}`);
+    try {
+      writeFileSync(path, bytes, { flag: 'wx' });
+      return path;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    }
+  }
 }
 
 export class DownloadService {
@@ -99,8 +114,8 @@ export class DownloadService {
     if (this.limits.dir) {
       try {
         if (!existsSync(this.limits.dir)) mkdirSync(this.limits.dir, { recursive: true });
-        d.savedPath = join(this.limits.dir, safeFileName);
-        writeFileSync(d.savedPath, bytes);
+        d.savedPath = writeNewFile(this.limits.dir, safeFileName, bytes);
+        d.fileName = basename(d.savedPath);
       } catch (e) {
         this.logger.warn(`download disk write failed: ${e instanceof Error ? e.message : String(e)}`);
         d.savedPath = undefined;

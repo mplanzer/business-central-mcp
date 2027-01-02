@@ -44,6 +44,21 @@ describe('UploadFileOperation', () => {
     expect(isOk(r)).toBe(true);
   });
 
+  it.each(['not base64!!', 'SGVsbG8*', 'SGVsb', 'SGVsbG8==', '====', '   ', 'data:text/plain;base64,SGVsbG8='])(
+    'refuses invalid base64 %j and uploads nothing', async (base64) => {
+      const svc = fakeService();
+      const op = new UploadFileOperation(svc as never, new PageContextRepository());
+      const r = await op.execute({ pageContextId: 'pc1', base64, fileName: 'x.app' });
+      expect(isErr(r) && r.error.code).toBe('INPUT_VALIDATION_ERROR');
+      expect(svc.upload).not.toHaveBeenCalled();
+    });
+
+  it.each(['SGVsbG8=', 'SGVsbG8', 'SGVs\r\nbG8=\n'])('accepts base64 %j', async (base64) => {
+    const svc = fakeService();
+    await new UploadFileOperation(svc as never, new PageContextRepository()).execute({ pageContextId: 'pc1', base64, fileName: 'x.app' });
+    expect(svc.upload.mock.calls[0]![1].bytes.toString()).toBe('Hello');
+  });
+
   it('errors when the local path does not exist', async () => {
     const svc = fakeService();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
