@@ -272,6 +272,8 @@ const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith(
 
 const STOPPED = 'The page holds the value, but BC has not saved it yet: an error stopped the call before the record was saved. BC saves it with the next write, or when you leave the record.';
 
+const DIALOG_STOPPED = 'The page holds the value, but BC was not asked to save it: the dialog a later field opened stopped the call first. Answer the dialog with bc_respond_dialog; BC saves the value with the next write, or when you leave the record.';
+
 const NOT_SAVED = 'The page holds the value, but as far as BC told us it has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
 /** The row's bookmark after an answer: BC replaces it when it inserts or renames the record. */
@@ -362,7 +364,7 @@ const hasErrorResults = (e: BCEvent): boolean => errorTexts(e).length > 0;
  * vendor card: "Payment Terms Code" rejected, then "Name" written and saved). What they mean for the
  * fields written is said by the status `notSaved`. An error on any other control is this call's.
  */
-function withoutErrorsHeldBefore(events: BCEvent[], held: ReadonlySet<string>, written: ReadonlySet<string>): BCEvent[] {
+export function withoutErrorsHeldBefore(events: BCEvent[], held: ReadonlySet<string>, written: ReadonlySet<string>): BCEvent[] {
   if (held.size === 0) return events;
   return events.map(e => {
     if (!hasErrorResults(e) || e.type !== 'PropertyChanged') return e;
@@ -672,11 +674,14 @@ export class DataService {
       }
     }
     const stopped = raisedError(allEvents) !== null;
+    // The field that was to ask BC to save was never sent (live BC Online 29.2: "Phone No." taken, the
+    // dialog of "City" open, and the card kept the old number until the next write).
+    const unasked = dialogOpenedBy !== undefined && !results.some(r => r.commit === 'asked');
     // Judged once the whole call is written: a later field can correct the rejected value, and that
     // write saves the ones BC had held back.
     return ok({
       results: results.map(({ saves, commit, ...r }) => {
-        if (stopped && commit === 'left' && r.success) return { ...r, status: 'notSaved' as const, success: false, warning: STOPPED };
+        if ((stopped || unasked) && commit === 'left' && r.success) return { ...r, status: 'notSaved' as const, success: false, warning: stopped ? STOPPED : DIALOG_STOPPED };
         const judged = unlessUnsaved(r, blocked(saves));
         return unlessUnsaved(judged, partBlocks && commit !== undefined && r.echoed === true, PART_BLOCKS_SAVE);
       }),

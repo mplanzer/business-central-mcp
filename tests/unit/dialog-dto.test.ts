@@ -123,7 +123,7 @@ describe('PageService.closePage on a failed CloseForm', () => {
   function svc(answer: unknown) {
     const repo = new PageContextRepository();
     repo.create('pc:card', 'CARD');
-    const session = { invoke: vi.fn(async () => answer), removeOpenForm: vi.fn(), modalStackSnapshot: () => [] };
+    const session = { invoke: vi.fn(async () => answer), removeOpenForm: vi.fn(), validationErrorsOn: () => [], modalStackSnapshot: () => [] };
     return { repo, session, service: new PageService(session as never, repo, { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never) };
   }
 
@@ -176,7 +176,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       { type: 'FormClosed', formId },
     ];
     const events = [...closedState(confirm.formId), ...closedState('CARD'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
+    const session = { invoke: vi.fn(async () => ok(events)), validationErrorsOn: () => [], modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });
@@ -197,7 +197,7 @@ describe('bc_respond_dialog when the answer closes the page', () => {
       { type: 'FormClosed', formId },
     ];
     const events = [...closedState(confirm.formId), ...closedState('OTHER'), { type: 'InvokeCompleted', sequenceNumber: 1, completedInteractions: [] }] as BCEvent[];
-    const session = { invoke: vi.fn(async () => ok(events)), modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
+    const session = { invoke: vi.fn(async () => ok(events)), validationErrorsOn: () => [], modalStackSnapshot: () => [], openFormIds: new Set([confirm.formId]) };
     const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) };
     const r = await new RespondDialogOperation(session as never, repo, downloads as never)
       .execute({ pageContextId: dlg!.pageContextId, dialogFormId: confirm.formId, response: 'yes' });

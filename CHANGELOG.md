@@ -13,7 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. Before, the next call ran into the unseen dialog and could lose the session and all open pages.
   `details.results` says for every field whether it was written, rejected, not saved or not sent.
 - `bc_write_data` failed with the error of another field that had been rejected earlier, although BC took
-  the field written. The call now reports the written field (`notSaved`).
+  the field written. The call now reports the written field (`notSaved`). `bc_respond_dialog` no longer
+  fails with such an error either when the answer closed the dialog.
+- `bc_write_data` no longer says `confirmed` for a value BC was not asked to save because a later field
+  opened a dialog before the last field was sent. It says `notSaved`.
 - `bc_write_data` empties an option field with `""`. BC refused it with "Your entry of '' is not an
   acceptable value"; only a space worked.
 

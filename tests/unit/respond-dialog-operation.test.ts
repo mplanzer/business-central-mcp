@@ -19,7 +19,7 @@ import type { BCEvent } from '../../src/protocol/types.js';
 function makeSession(overrides?: Record<string, unknown>) {
   return {
     invoke: vi.fn(async () => ok([] as BCEvent[])),
-    modalStackSnapshot: () => [],
+    validationErrorsOn: () => [], modalStackSnapshot: () => [],
     openFormIds: new Set(['dlg1', 'dlg-form-1', 'dlg-x', 'D1', 'R1', 'page-dlg', 'confirm-dlg', 'not-modal']),
     ...overrides,
   } as any;
@@ -61,7 +61,7 @@ describe('RespondDialogOperation — pageContextId validation', () => {
 
 describe('RespondDialogOperation — dialog not on top', () => {
   it('refuses, sending nothing, when another dialog is open on top of the one answered', async () => {
-    const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
+    const session = makeSession({ validationErrorsOn: () => [], modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
     const result = await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'page-dlg', response: 'ok' });
     expect(result.ok).toBe(false);
@@ -76,7 +76,7 @@ describe('RespondDialogOperation — dialog not on top', () => {
   });
 
   it('answers the topmost dialog, and an open form the stack does not track', async () => {
-    const session = makeSession({ modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
+    const session = makeSession({ validationErrorsOn: () => [], modalStackSnapshot: () => ['page-dlg', 'confirm-dlg'] });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
     await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'confirm-dlg', response: 'yes' });
     await op.execute({ pageContextId: 'pc:dialog:1', dialogFormId: 'not-modal', response: 'ok' });

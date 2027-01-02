@@ -6,6 +6,7 @@ import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
 import { detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
+import { withoutErrorsHeldBefore } from '../services/data-service.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { isLookupContext, lookupDismissed } from '../protocol/lookup-context.js';
 import { actions as treeActions } from '../protocol/form-views.js';
@@ -101,6 +102,13 @@ export class RespondDialogOperation {
     const hostPcId = this.reportPcId(ctx, input);
     const closedPages = (events: BCEvent[]): string[] => closedPagesIn(this.repo, before, events, [hostPcId]);
 
+    // BC re-sends the error of a field that held a rejected value before the answer, here too (live BC
+    // Online 29.2: a rejected "Due Date", then "no" to "Do you want to change Sell-to Customer?"). It is
+    // no outcome of an answer that closed the dialog. One that left it open was refused for it.
+    const held = new Set(this.repo.listPageContextIds().flatMap(id => [...this.repo.get(id)?.forms.keys() ?? []])
+      .flatMap(formId => this.session.validationErrorsOn(formId).map(e => `${formId} ${e.controlPath}`)));
+    const own = (events: BCEvent[]) => formClosed(events, input.dialogFormId) ? withoutErrorsHeldBefore(events, held, new Set()) : events;
+
     // "close" uses CloseForm instead of InvokeAction
     if (input.response === 'close') {
       const closeResult = await this.session.invoke(
@@ -111,7 +119,7 @@ export class RespondDialogOperation {
 
       this.applyResponseEvents(ctx.rootFormId, input, closeResult.value);
 
-      const closeBizErr = classifyBusinessError(closeResult.value, this.repo);
+      const closeBizErr = classifyBusinessError(own(closeResult.value), this.repo);
       if (closeBizErr !== null) return err(closeBizErr);
 
       const closeReportPcId = this.reportPcId(ctx, input);
@@ -165,7 +173,7 @@ export class RespondDialogOperation {
     const events = result.value;
     this.applyResponseEvents(ctx.rootFormId, input, events);
 
-    const bizErr = classifyBusinessError(events, this.repo, undefined, input.dialogFormId);
+    const bizErr = classifyBusinessError(own(events), this.repo, undefined, input.dialogFormId);
     if (bizErr !== null) return err(bizErr);
 
     // BC runs Abort only on a dialog that has an Abort action (InvokeActionInteraction: session,

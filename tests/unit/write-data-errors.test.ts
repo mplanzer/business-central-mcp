@@ -8,6 +8,7 @@ import { WriteDataOperation } from '../../src/operations/write-data.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
 import { bcErrorToHttp } from '../../src/api/middleware.js';
+import { RespondDialogOperation } from '../../src/operations/respond-dialog.js';
 import { ok } from '../../src/core/result.js';
 import type { BCEvent } from '../../src/protocol/types.js';
 
@@ -86,6 +87,45 @@ describe('bc_write_data: a rejected field beside others', () => {
       { fieldName: 'Name', status: 'notSent' },
     ] } });
     expect(r.error.details).not.toHaveProperty('dialogsOpened');
+  });
+});
+
+describe('bc_write_data: a dialog before the field that asks BC to save', () => {
+  const answers = { Address: [echo('Address', 'A')], City: [zipCodes] };
+  it('says the values before it are not saved, when that field was not sent', async () => {
+    const r = await setup(answers).write({ Address: 'A', City: 'B', Name: 'C' });
+    expect(r).toMatchObject({ ok: true, value: { allSucceeded: false, results: [
+      { fieldName: 'Address', status: 'notSaved', warning: expect.stringContaining('dialog') },
+      { fieldName: 'City', status: 'awaitingDialog' },
+      { fieldName: 'Name', status: 'notSent' },
+    ] } });
+  });
+
+  it('confirms them when the field that opened the dialog was the last', async () => {
+    const r = await setup(answers).write({ Address: 'A', City: 'B' });
+    expect(r).toMatchObject({ ok: true, value: { results: [{ status: 'confirmed' }, { status: 'awaitingDialog' }] } });
+  });
+});
+
+describe('bc_respond_dialog: a field held a rejected value before the answer', () => {
+  const answer = (events: BCEvent[], held: string[]) => {
+    const repo = setup({}).repo;
+    const session = {
+      invoke: vi.fn(async () => ok(events)), openFormIds: new Set(['F1', 'D1']), modalStackSnapshot: () => ['D1'],
+      validationErrorsOn: () => held.map(n => ({ formId: 'F1', controlPath: path(n) })),
+    };
+    return new RespondDialogOperation(session as never, repo, { capture: async () => ({ downloads: [], externalUris: [] }) } as never)
+      .execute({ pageContextId: 'pc', dialogFormId: 'D1', response: 'no' });
+  };
+  const closed = { type: 'PropertyChanged', formId: 'D1', refFormId: 'D1', controlPath: 'server:', changes: { State: 0 } } as BCEvent;
+
+  it('is no failure of an answer that closed the dialog', async () => {
+    expect(await answer([closed, ...rejects('City')], ['City'])).toMatchObject({ ok: true, value: { closed: true } });
+  });
+
+  it('fails on a new error, and when the dialog stayed open', async () => {
+    expect(await answer([closed, ...rejects('City')], ['Name'])).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
+    expect(await answer(rejects('City'), ['City'])).toMatchObject({ ok: false, error: { code: 'VALIDATION_ERROR' } });
   });
 });
 
