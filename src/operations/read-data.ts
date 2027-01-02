@@ -7,7 +7,7 @@ import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { buildSection, toSectionField, type Section, type SectionField } from '../protocol/section-dto.js';
 import { resolveSection, resolveSectionId } from '../protocol/section-resolver.js';
-import { addIns as treeAddIns, fields as treeFields, fieldName, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
+import { addIns as treeAddIns, fields as treeFields, fieldName, formFields, groupVisibility as treeGroupVisibility, pickColumn, tabs as treeTabs, type KeyBy } from '../protocol/form-views.js';
 import { buildBinderToCaptionMap, toRepeaterColumn } from '../protocol/row-mapping.js';
 import { ancestorGroupPaths } from '../protocol/form-tree-walk.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
@@ -166,7 +166,7 @@ export class ReadDataOperation {
     const ctx = this.repo.get(input.pageContextId);
     if (!ctx) return err(new PageContextNotFoundError(input.pageContextId));
 
-    const section = buildSection(ctx, sectionId, input.keyBy);
+    const section = buildSection(ctx, sectionId, input.keyBy, input.columns);
     if (!section) {
       // The list rides in the message: ProtocolError context never reaches the MCP client.
       const availableSections = Array.from(ctx.sections.keys());
@@ -181,7 +181,7 @@ export class ReadDataOperation {
       materialized = rest;
     }
 
-    if (input.tab && materialized.fields) {
+    if (input.tab && materialized.fields && !materialized.rows) {
       const tabsResult = this.dataService.getTabs(input.pageContextId, input.section, input.keyBy);
       if (isOk(tabsResult) && tabsResult.value) {
         const matchingTab = tabsResult.value.find(t => t.caption.toLowerCase() === input.tab!.toLowerCase());
@@ -228,25 +228,28 @@ export class ReadDataOperation {
           materialized = cellActions.length > 0 ? { ...rest, cellActions } : rest;
         }
       }
-      if (materialized.fields) {
-        const shown = materialized.fields.filter(f => wanted.has(f.name.toLowerCase()));
+      if (materialized.fields || materialized.rows) {
+        const shown = (materialized.fields ?? []).filter(f => wanted.has(f.name.toLowerCase()));
         for (const f of shown) found.add(f.name.toLowerCase());
         // Every named field the page builds but does not show (Visible false at runtime, or
         // in a hidden group), repeated captions included (Sales Order 42: Ship-to and Bill-to
         // "Name"): BC sends its value whatever Visible is (LogicalControlSerializer). Scoped
         // to `tab` like the shown fields.
         const hidden: SectionField[] = [];
+        // On a list the name means its column first (page 39: column and hidden field "Document No.").
+        const columnNames = new Set(materialized.rows ? found : []);
         if (!('error' in resolvedForCols)) {
           const root = resolvedForCols.form.root;
           const groupVis = treeGroupVisibility(root);
-          const tabList = resolvedForCols.section.kind === 'header' ? treeTabs(root) : [];
+          const tabList = resolvedForCols.section.kind === 'header' && !resolvedForCols.repeater ? treeTabs(root) : [];
           const tabOf = (path: string) => tabList.find(t => path.startsWith(`${t.controlPath}/`))?.caption;
-          for (const node of treeFields(root)) {
+          // Beside a list its columns and the filter pane are no fields.
+          for (const node of resolvedForCols.repeater ? formFields(root) : treeFields(root)) {
             const name = fieldName(node, input.keyBy).toLowerCase();
-            if (!name || !wanted.has(name)) continue;
+            if (!name || !wanted.has(name) || columnNames.has(name)) continue;
             if (isEffectivelyVisible(root, node.controlPath, groupVis)) continue;
             const tab = tabOf(node.controlPath);
-            if (input.tab && tab?.toLowerCase() !== input.tab.toLowerCase()) continue;
+            if (input.tab && !resolvedForCols.repeater && tab?.toLowerCase() !== input.tab.toLowerCase()) continue;
             found.add(name);
             // BC calculates a FlowField only when it is visible or its own LocalVisible is true
             // (NavExecutionQuery.VisibleFlowField). The published Visible is the effective one,
@@ -260,7 +263,9 @@ export class ReadDataOperation {
             });
           }
         }
-        materialized = { ...materialized, fields: [...shown, ...hidden] };
+        const named = [...shown, ...hidden];
+        const { fields: _fields, ...rest } = materialized;
+        materialized = materialized.rows && named.length === 0 ? rest : { ...rest, fields: named };
       }
       const missing = input.columns.filter(c => !found.has(c.toLowerCase()));
       if (missing.length > 0) columnsNotFound = missing;

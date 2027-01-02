@@ -149,7 +149,7 @@ export class GetOperationOperation {
           const valueOf = (n: string) => { const m = root ? resolveField(root, n, keyBy) : undefined; return (m?.kind === 'one' ? m.node.properties.stringValue : undefined) ?? null; };
           readBack.fields = Object.fromEntries([...names].map(n => [n, valueOf(n)]));
         }
-        else if (!target.keyFields?.some(k => !k.source)) readBack.fields = Object.fromEntries((section.fields ?? []).map(f => [f.name, f.value ?? null]));
+        else if (!target.keyFields?.some(k => !k.source)) readBack.fields = Object.fromEntries((section.rows ? [] : section.fields ?? []).map(f => [f.name, f.value ?? null]));
         if (sectionId === 'header') {
           const linesId = [...ctx.sections.values()].find(s => s.kind === 'lines')?.sectionId;
           const rows = linesId ? buildSection(ctx, linesId, keyBy)?.rows : undefined;

@@ -25,7 +25,7 @@ export const OpenPageSchema = z.object({
     column: z.string().describe('Column name to filter on: its caption, or its design name with keyBy (e.g., "No.").'),
     value: z.string().min(1).describe('Filter value, as in bc_read_data: "10000", "10000..20000", "*consulting*", ">1000".'),
   })).min(1).optional().describe('List pages: filter the list before anything is returned, so other rows never appear in the result. Filters on different columns combine with AND; put two conditions on one column in one value ("1002..1005&1003"). If BC does not take a filter, the page is closed and only the error is returned.'),
-  columns: z.array(z.string()).min(1).optional().describe('Return only these columns (list) or fields (card) of the header section. Names it does not have come back in columnsNotFound.'),
+  columns: z.array(z.string()).min(1).optional().describe('Return only these columns and fields of the header section. Names it does not have come back in columnsNotFound.'),
   keyBy: keyBySchema,
 });
 
@@ -42,7 +42,7 @@ export const ReadDataSchema = z.object({
     column: z.string().describe('Column name to sort by: its caption, or its design name with keyBy (e.g., "Name", "No."). Must match a repeater column on the section.'),
     direction: z.enum(['asc', 'desc']).describe('"asc" for ascending (A-Z, 0-9), "desc" for descending (Z-A, 9-0).'),
   }).optional().describe('Sort the repeater by a column before reading. Applied after filters, resets BC viewport to top of sorted result. Applies to list-shape sections only. Non-sortable columns (FlowFields, BLOBs) may be rejected by BC.'),
-  columns: z.array(z.string()).optional().describe('Column or field names (captions, or design names with keyBy) to include in results. Omit to return all columns. Reduces output size. Also returns every named hidden card field (hidden: true). Names that return nothing from the section (and tab) read come back in columnsNotFound.'),
+  columns: z.array(z.string()).optional().describe('Column or field names (captions, or design names with keyBy) to include in results. Omit to return all columns. Reduces output size. Also returns every named hidden field (hidden: true) and hidden list column. Names that return nothing from the section (and tab) read come back in columnsNotFound.'),
   range: z.object({
     offset: z.number().int().min(0).describe('0-based starting row index.'),
     limit: z.number().int().min(1).describe('Maximum number of rows to return.'),

@@ -123,7 +123,7 @@ export function createTargetDescriber(repo: Pick<PageContextRepository, 'get'>, 
         // A key decoded only from the bookmark is no evidence: bc_get_operation already
         // checks the landed bookmark, so keep the leading fields as the record's state.
         if (!keyFields.some(k => !k.source)) {
-          const leading = (section.fields ?? []).filter(f => f.value).slice(0, CARD_KEY_FIELDS);
+          const leading = (section.rows ? [] : section.fields ?? []).filter(f => f.value).slice(0, CARD_KEY_FIELDS);
           if (leading.length > 0) out.fields = Object.fromEntries(leading.map(f => [f.name, f.value!]));
         }
       }

@@ -173,7 +173,10 @@ export class OpenPageOperation {
     // A dialog stopped the filters that were still to come.
     if (answers.dialogsOpened.length > 0) return ok(this.withheld(ctx, input.pageId, answers));
     const name = pageName(ctx, ctx.rootFormId) ?? `Page ${input.pageId}`;
-    const { cues: _cues, addIns: _addIns, ...header } = section;
+    const { cues: _cues, addIns: _addIns, ...all } = section;
+    // A field beside a list can show the row BC had selected before the filter (a balance): only when named.
+    const { fields: _fields, ...rowsOnly } = all;
+    const header = all.rows && !input.columns ? rowsOnly : all;
     return ok({
       pageContextId,
       pageType: ctx.pageType,

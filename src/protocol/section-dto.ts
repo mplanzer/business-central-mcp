@@ -12,6 +12,7 @@ import { fieldActionFlags, type FieldType, type FieldNode, type RepeaterNode } f
 import { resolveSection, sectionIdFor } from './section-resolver.js';
 import {
   fields as treeFields,
+  formFields,
   actions as treeActions,
   groupVisibility as treeGroupVisibility,
   cues as treeCues,
@@ -251,11 +252,13 @@ export function toSectionField(f: FieldNode, keyBy?: KeyBy): SectionField {
  * sectionId is unknown or the section has been invalidated.
  *
  * Card-shape sections emit `fields[]` (and `actions[]` for header sections);
- * list-shape sections emit `rows[]` and `totalRowCount`. Header sections
- * always include `actions[]` because actions are reachable only from the root
- * form.
+ * list-shape sections emit `rows[]`, and `fields[]` too when the form has fields
+ * beside its list. Header sections always include `actions[]` because actions are
+ * reachable only from the root form.
+ *
+ * Columns the page hides are left out of the rows, as hidden fields are, except those `named`.
  */
-export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy): Section | null {
+export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy, named: readonly string[] = []): Section | null {
   const resolved = resolveSection(ctx, sectionId);
   if ('error' in resolved) return null;
   const { section, form, repeater, rows } = resolved;
@@ -293,26 +296,33 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
     const draft = out.rows.find(isEmptyDraftRow);
     out.rows = visibleRows(out.rows);
     if (draft) out.newRowBookmark = draft.bookmark;
+    // After the draft rows are told apart: rowIndex counts rows by every cell BC sends.
+    const hidden = hiddenColumnKeys(repeater, keyBy, named);
+    if (hidden.size > 0) {
+      out.rows = out.rows.map(r => ({ bookmark: r.bookmark, cells: Object.fromEntries(Object.entries(r.cells).filter(([k]) => !hidden.has(k))) }));
+    }
     const cellActions = columnCellActions(repeater, keyBy);
     if (cellActions.length > 0) out.cellActions = cellActions;
-  } else {
-    // Tabs (FastTabs) are the captioned top-level groups; bc_read_data { tab } filters by them.
-    // Only the page itself has FastTabs: a part's top-level groups carry design names
-    // ("Control23", live cronus29), not tabs.
-    const tabList = isHeader ? treeTabs(root) : [];
-    const tabOf = (path: string) => tabList.find(t => path.startsWith(`${t.controlPath}/`))?.caption;
-    // A field known only by its design name that is read-only and empty is a control add-in
-    // host (live cronus29: a chart part's "StatusText"/"BusinessChart"), nothing to read or
-    // write. Captionless inputs stay (some dialogs only name their fields that way).
-    const addInHost = (f: FieldNode) => !f.properties.caption && f.properties.editable === false && !f.properties.stringValue;
-    out.fields = treeFields(root)
-      .filter(f => fieldName(f, keyBy) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
-      .map(f => {
-        const tab = tabOf(f.controlPath);
-        return tab ? { ...toSectionField(f, keyBy), tab } : toSectionField(f, keyBy);
-      });
-    if (tabList.length > 0) out.tabs = tabList.map(t => t.caption);
   }
+
+  // Tabs (FastTabs) are the captioned top-level groups; bc_read_data { tab } filters by them.
+  // Only the page itself has FastTabs: a part's top-level groups carry design names
+  // ("Control23", live cronus29), not tabs.
+  const tabList = isHeader && !repeater ? treeTabs(root) : [];
+  const tabOf = (path: string) => tabList.find(t => path.startsWith(`${t.controlPath}/`))?.caption;
+  // A field known only by its design name that is read-only and empty is a control add-in
+  // host (live cronus29: a chart part's "StatusText"/"BusinessChart"), nothing to read or
+  // write. Captionless inputs stay (some dialogs only name their fields that way).
+  const addInHost = (f: FieldNode) => !f.properties.caption?.trim() && f.properties.editable === false && !f.properties.stringValue;
+  // Beside a list: its columns and the filter pane are no fields.
+  const shown = (repeater ? formFields(root) : treeFields(root))
+    .filter(f => fieldName(f, keyBy) && !addInHost(f) && isEffectivelyVisible(root, f.controlPath, groupVis))
+    .map(f => {
+      const tab = tabOf(f.controlPath);
+      return tab ? { ...toSectionField(f, keyBy), tab } : toSectionField(f, keyBy);
+    });
+  if (!repeater || shown.length > 0) out.fields = shown;
+  if (tabList.length > 0) out.tabs = tabList.map(t => t.caption);
 
   if (isHeader) {
     out.actions = treeActions(root)
@@ -353,6 +363,15 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
   }
 
   return out as Section;
+}
+
+/** The row keys of the columns the page hides (`Visible` false), except those `named` (case-insensitive). */
+function hiddenColumnKeys(repeater: RepeaterNode, keyBy: KeyBy | undefined, named: readonly string[]): Set<string> {
+  const hidden = new Set(repeater.columns.filter(c => c.properties.visible === false).map(c => c.columnBinder?.name));
+  if (hidden.size === 0) return new Set();
+  const wanted = new Set(named.map(n => n.toLowerCase()));
+  const keys = buildBinderToCaptionMap(repeater.columns.map(toRepeaterColumn), keyBy);
+  return new Set([...keys].filter(([binder, key]) => hidden.has(binder) && !wanted.has(key.toLowerCase())).map(([, key]) => key));
 }
 
 /**

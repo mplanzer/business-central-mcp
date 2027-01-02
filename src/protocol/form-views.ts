@@ -9,6 +9,7 @@ import {
   type ActionNode, type AddInNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterColumnNode, type RepeaterNode,
 } from './form-node.js';
 import { walkTree } from './form-tree-walk.js';
+import { childrenOf } from './form-node.js';
 import { ok, err, type Result } from '../core/result.js';
 import { AmbiguousFieldError, FieldNotFoundError, type ProtocolError } from '../core/errors.js';
 
@@ -36,6 +37,27 @@ export function fields(root: FormNode): readonly FieldNode[] {
   // sections, dialog fields, field lookups and the available-field lists of errors.
   for (const n of walkTree(root)) if (isFieldNode(n) && n.properties.mappingHint !== 'PromptMessage') result.push(n);
   fieldsCache.set(root, result);
+  return result;
+}
+
+const formFieldsCache = new WeakMap<FormNode, readonly FieldNode[]>();
+
+/**
+ * The form's own fields: without a repeater's cell templates (its columns) and without the controls
+ * of the filter pane. On a page with a list these are the fields beside it (Batch Name on a journal,
+ * the totals under document lines).
+ */
+export function formFields(root: FormNode): readonly FieldNode[] {
+  const cached = formFieldsCache.get(root);
+  if (cached) return cached;
+  const result: FieldNode[] = [];
+  const visit = (node: FormNode): void => {
+    if (node.type === 'rc' || node.type === 'filc') return;
+    if (isFieldNode(node) && node.properties.mappingHint !== 'PromptMessage') result.push(node);
+    for (const child of childrenOf(node)) visit(child);
+  };
+  visit(root);
+  formFieldsCache.set(root, result);
   return result;
 }
 
@@ -81,10 +103,14 @@ export function columnName(c: { properties: NodeProperties }, keyBy?: KeyBy): st
   return keyBy === 'designName' ? controlName(c.properties, keyBy) : c.properties.caption ?? '';
 }
 
-/** The field a tool's field name addresses: name (case-insensitive, see fieldName) or exact controlPath. */
+/**
+ * The field a tool's field name addresses: name (case-insensitive, see fieldName) or exact controlPath.
+ * A form's own field comes before a list column's cell template with the same name.
+ */
 export function findField(root: FormNode, name: string): FieldNode | undefined {
   const lower = name.toLowerCase();
-  return fields(root).find(f => (fieldName(f) !== '' && fieldName(f).toLowerCase() === lower) || f.controlPath === name);
+  const match = (f: FieldNode) => (fieldName(f) !== '' && fieldName(f).toLowerCase() === lower) || f.controlPath === name;
+  return formFields(root).find(match) ?? fields(root).find(match);
 }
 
 /** How a name resolved: one control, several (refuse, do not guess), or none (`captionOf`: design names of controls captioned so). */
