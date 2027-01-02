@@ -21,7 +21,7 @@ function app(overrides: Partial<AppConfig['bc']> & { authMode: AppConfig['bc']['
       ...overrides,
     }),
     logging: { level: 'error', channels: '', dir: '/tmp', redactValues: false },
-    server: { bindAddress: '127.0.0.1', diagnosticsEnabled: false },
+    server: { bindAddress: '127.0.0.1', allowedHosts: [], diagnosticsEnabled: false },
     port: 3000,
     stateDir: '/tmp',
     operationRetention: { completedTtlMs: 86_400_000, inDoubtTtlMs: 2_592_000_000 },

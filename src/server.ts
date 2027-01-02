@@ -49,13 +49,14 @@ import { ApiActionsOperation } from './operations/api-actions.js';
 import { createBCMcpRuntime } from './bcmcp/bc-mcp-tools.js';
 import { buildToolRegistry, type Operations } from './mcp/tool-registry.js';
 import { MCPHandler } from './mcp/handler.js';
+import { isRpcMessage, rpcError } from './mcp/json-rpc.js';
 import { OperationLedger } from './mcp/operation-ledger.js';
 import { createGate, createLazyTools } from './mcp/lazy-tools.js';
 import { GetOperationOperation } from './operations/get-operation.js';
 import { PROMPTS } from './mcp/prompts.js';
 import { SKILLS } from './mcp/skills.js';
 import { createApiRoutes } from './api/routes.js';
-import { parseJsonBody, checkApiToken, bcErrorToHttp } from './api/middleware.js';
+import { assertTrustedRequest, parseJsonBody, checkApiToken, bcErrorToHttp, HttpRequestError } from './api/middleware.js';
 import { SERVER_VERSION } from './core/version.js';
 // isErr no longer needed — SessionManager handles session creation errors internally
 
@@ -241,6 +242,8 @@ async function main() {
     const url = req.url ?? '/';
 
     try {
+      assertTrustedRequest(req, config.server);
+
       // Health check (no session needed). Matched by the shared pathname
       // normalization so `/health?ts=1` or `/health/` never falls through to
       // the REST section (which would 404 — no REST health route exists —
@@ -263,7 +266,22 @@ async function main() {
 
       // MCP endpoint
       if (isMcpPath(url) && method === 'POST') {
-        const body = await parseJsonBody(req) as Parameters<MCPHandler['handleRequest']>[0];
+        const refuse = (error: ReturnType<typeof rpcError>): void => {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(error));
+        };
+        let body: unknown;
+        try {
+          body = await parseJsonBody(req);
+        } catch (e) {
+          if (!(e instanceof HttpRequestError)) throw e;
+          refuse(rpcError(-32700, e.message));
+          return;
+        }
+        if (!isRpcMessage(body)) {
+          refuse(rpcError(-32600, 'Invalid Request: expected one JSON-RPC message with a method'));
+          return;
+        }
         const response = await mcpHandler.handleRequest(body);
         // JSON-RPC notifications have no id; per spec they must not receive a
         // response body (stdio-server.ts suppresses these the same way).
@@ -310,7 +328,8 @@ async function main() {
       await handler(req, res, body);
 
     } catch (e) {
-      logger.error(`Request error: ${e instanceof Error ? e.message : String(e)}`);
+      const log = e instanceof HttpRequestError ? logger.warn : logger.error;
+      log.call(logger, `Request error: ${e instanceof Error ? e.message : String(e)}`);
       if (!res.headersSent) {
         const { status, body } = bcErrorToHttp(e);
         res.writeHead(status, { 'Content-Type': 'application/json' });

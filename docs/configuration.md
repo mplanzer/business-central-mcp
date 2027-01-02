@@ -60,6 +60,7 @@ Every setting is an environment variable. A `<cwd>/.env` (or the file at `BC_ENV
 | `PORT` | `3000` | HTTP transport port (stdio ignores it) |
 | `BIND_ADDRESS` | `127.0.0.1` | HTTP bind address. A non-loopback address requires `API_TOKEN` |
 | `API_TOKEN` | | Bearer token for the HTTP transport |
+| `ALLOWED_HOSTS` | | HTTP transport: comma-separated host names, besides `localhost`, `127.0.0.1` and `[::1]`, accepted in the `Origin` and `Host` headers, e.g. `host.docker.internal`. Other origins get 403, so a website cannot reach the server through the browser. With `API_TOKEN` set, `Host` is not checked |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `LOG_DIR` | `./logs` | Log directory |
 
