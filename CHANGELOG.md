@@ -7,21 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- `bc_respond_dialog` returns the page an answer opens in `openedPages`, with its lines and FactBoxes
-  loaded: the card of a new record after a template choice, the posted invoice after "Do you want to
-  open the posted invoice?". The list was always empty, and the page stayed open in BC with no
-  way to address or close it.
-- `bc_respond_dialog` fails with `INVALID_ARGUMENT` when BC ignores the response because the dialog has no
-  button for it, e.g. "ok" or "cancel" on a yes/no question. It answered `closed: false` without
-  an error. The message names the responses that work; the advice for "abort" named "ok" and
-  "cancel" even where they do nothing.
-- `bc_respond_dialog` answers `DIALOG_NOT_OPEN` for a dialog that closed together with its page context,
-  instead of advising to open the page again.
-- `bc_respond_dialog` presses the visible button when a dialog also has a hidden one of the same
-  kind. It pressed the hidden one, so "cancel" on such a page did nothing.
-
 ## [3.7.1] - 2026-12-25
 
 ### Security
