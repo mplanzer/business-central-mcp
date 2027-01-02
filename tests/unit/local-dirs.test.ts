@@ -11,7 +11,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'local-dirs-')); });
 afterEach(() => { vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
 
 const configFor = (cwd: string, baseUrl = 'http://bc/BC') => ({
-  bc: { baseUrl }, stateDir: join(cwd, '.state'), logging: { level: 'info', channels: '', dir: join(cwd, 'logs') },
+  bc: { baseUrl }, stateDir: join(cwd, '.state'), logging: { level: 'info', channels: '', redactValues: false, dir: join(cwd, 'logs') },
 });
 // Not writable for any user, root included: the folder does not exist.
 const unwritable = () => join(dir, 'missing');
@@ -60,7 +60,7 @@ describe('prepareLocalDirs', () => {
 it('the logger works without log files when its directory cannot be created', () => {
   const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
   writeFileSync(join(dir, 'file'), '');
-  const logger = createLogger({ level: 'info', channels: 'all', dir: join(dir, 'file', 'logs') });
+  const logger = createLogger({ level: 'info', channels: 'all', redactValues: false, dir: join(dir, 'file', 'logs') });
   logger.info('hello');
   logger.debug('protocol', 'hello');
   const written = stderr.mock.calls.map(c => String(c[0]));
