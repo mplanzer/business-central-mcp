@@ -104,6 +104,9 @@ export class MCPHandler {
           return this.handleInitialize(request);
         case 'notifications/initialized':
           return { jsonrpc: '2.0', id: request.id, result: {} };
+        case 'ping':
+          // MCP utilities/ping: an empty result, before and after initialize.
+          return { jsonrpc: '2.0', id: request.id, result: {} };
         case 'tools/list':
           return this.handleToolsList(request);
         case 'tools/call':

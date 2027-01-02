@@ -551,3 +551,10 @@ describe('MCPHandler payload size', () => {
     expect(tool.inputSchema.properties['operationId']!.description.length).toBeLessThan(200);
   });
 });
+
+describe('MCPHandler ping', () => {
+  it('answers an empty result, also before initialize', async () => {
+    const handler = new MCPHandler([], makeLogger() as never);
+    expect(await handler.handleRequest({ jsonrpc: '2.0', id: 'p1', method: 'ping' })).toEqual({ jsonrpc: '2.0', id: 'p1', result: {} });
+  });
+});
