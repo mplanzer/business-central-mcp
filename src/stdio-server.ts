@@ -50,6 +50,7 @@ import { ApiActionsOperation } from './operations/api-actions.js';
 import { createBCMcpRuntime } from './bcmcp/bc-mcp-tools.js';
 import { buildToolRegistry, type Operations } from './mcp/tool-registry.js';
 import { MCPHandler } from './mcp/handler.js';
+import { isRpcMessage, rpcError } from './mcp/json-rpc.js';
 import { OperationLedger } from './mcp/operation-ledger.js';
 import { createGate, createLazyTools } from './mcp/lazy-tools.js';
 import { GetOperationOperation } from './operations/get-operation.js';
@@ -197,9 +198,20 @@ async function main() {
   rl.on('line', async (line: string) => {
     if (!line.trim()) return;
 
+    let request: unknown;
+    try {
+      request = JSON.parse(line);
+    } catch {
+      process.stdout.write(JSON.stringify(rpcError(-32700, 'Parse error: the line is not valid JSON')) + '\n');
+      return;
+    }
+    if (!isRpcMessage(request)) {
+      process.stdout.write(JSON.stringify(rpcError(-32600, 'Invalid Request: expected one JSON-RPC message with a method')) + '\n');
+      return;
+    }
+
     let id: unknown = undefined;
     try {
-      const request = JSON.parse(line) as { jsonrpc: string; id: unknown; method: string; params?: unknown };
       id = request.id;
 
       const response = await mcpHandler.handleRequest(request);

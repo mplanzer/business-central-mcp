@@ -12,7 +12,7 @@ import { SKILL_TTL_MS, SKILL_CACHE_SCOPE, findSkillResource } from './skills.js'
 
 export const URL_ELICITATION_JSONRPC_CODE = -32042;
 
-interface JsonRpcRequest {
+export interface JsonRpcRequest {
   jsonrpc: string;
   id: unknown;
   method: string;

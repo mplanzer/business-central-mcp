@@ -69,6 +69,8 @@ export interface LoggingConfig {
 
 export interface ServerConfig {
   bindAddress: string;
+  /** ALLOWED_HOSTS: host names, besides the loopback ones, accepted in Origin and Host. */
+  allowedHosts: string[];
   diagnosticsEnabled: boolean;
   apiToken?: string;
 }
@@ -95,7 +97,7 @@ export interface AppConfig {
 const UNRESOLVED_PLACEHOLDER = /\$\{(?:(?:input|env|config|command):[\w.-]+|workspaceFolder(?::[\w .-]+)?|workspaceFolderBasename|userHome|cwd|pathSeparator)\}/;
 
 /** The settings this server reads that are not BC_-prefixed. */
-const OTHER_SETTINGS = ['API_TOKEN', 'BIND_ADDRESS', 'DIAGNOSTICS_ENABLED', 'LOG_CHANNELS', 'LOG_DIR', 'LOG_LEVEL', 'LOG_REDACT_VALUES', 'PORT', 'STATE_DIR'];
+const OTHER_SETTINGS = ['ALLOWED_HOSTS', 'API_TOKEN', 'BIND_ADDRESS', 'DIAGNOSTICS_ENABLED', 'LOG_CHANNELS', 'LOG_DIR', 'LOG_LEVEL', 'LOG_REDACT_VALUES', 'PORT', 'STATE_DIR'];
 
 /** Settings whose value is a secret: the error names them but never quotes any part of the value. */
 const isSecretSetting = (name: string): boolean => /PASSWORD|TOKEN|SECRET/.test(name);
@@ -217,6 +219,7 @@ export function loadConfig(): AppConfig {
     },
     server: {
       bindAddress,
+      allowedHosts: optionalEnv('ALLOWED_HOSTS', '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean),
       diagnosticsEnabled: optionalEnvBool('DIAGNOSTICS_ENABLED', false),
       apiToken,
     },

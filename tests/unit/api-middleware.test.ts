@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Readable } from 'node:stream';
-import { parseJsonBody, checkApiToken, bcErrorToHttp } from '../../src/api/middleware.js';
+import { assertTrustedRequest, parseJsonBody, checkApiToken, bcErrorToHttp, HttpRequestError } from '../../src/api/middleware.js';
 import {
   AuthenticationError,
   ConnectionError,
@@ -31,6 +31,53 @@ function makeErrorStream(error: Error): IncomingMessage {
   setImmediate(() => (stream as unknown as Readable).destroy(error));
   return stream;
 }
+
+describe('assertTrustedRequest', () => {
+  const status = (headers: Record<string, string>, opts: { allowedHosts?: string[]; apiToken?: string } = {}, method = 'POST') => {
+    try {
+      assertTrustedRequest({ method, headers: { host: '127.0.0.1:3000', 'content-type': 'application/json', ...headers } }, { allowedHosts: [], ...opts });
+      return 200;
+    } catch (e) {
+      return e instanceof HttpRequestError ? e.status : e;
+    }
+  };
+
+  it('accepts a local client and a local web page', () => {
+    expect(status({})).toBe(200);
+    expect(status({ host: 'localhost:3000', origin: 'http://localhost:6274' })).toBe(200);
+    expect(status({ host: '[::1]:3000' })).toBe(200);
+    expect(status({ 'content-type': 'application/json; charset=utf-8' })).toBe(200);
+  });
+
+  it.each(['https://evil.example', 'http://localhost.evil.example', 'http://127.0.0.1.evil.example', 'null', ''])(
+    'refuses the Origin %j, with an API token too', (origin) => {
+      expect(status({ origin })).toBe(403);
+      expect(status({ origin }, { apiToken: 't' })).toBe(403);
+    });
+
+  it('refuses a foreign Host (DNS rebinding), also for GET; not behind an API token', () => {
+    expect(status({ host: 'evil.example:3000' })).toBe(403);
+    expect(status({ host: 'evil.example:3000' }, {}, 'GET')).toBe(403);
+    expect(status({ host: '' })).toBe(403);
+    expect(status({ host: 'mcp.contoso.example' }, { apiToken: 't' })).toBe(200);
+  });
+
+  it('accepts hosts named in ALLOWED_HOSTS, in Host and Origin', () => {
+    const opts = { allowedHosts: ['host.docker.internal'] };
+    expect(status({ host: 'host.docker.internal:3000', origin: 'http://host.docker.internal:8080' }, opts)).toBe(200);
+    expect(status({ host: 'evil.example' }, opts)).toBe(403);
+  });
+
+  it('refuses a POST that is not JSON: a form or text/plain needs no CORS preflight', () => {
+    expect(status({ 'content-type': 'text/plain' })).toBe(415);
+    expect(status({ 'content-type': '' })).toBe(415);
+    expect(status({ 'content-type': '' }, {}, 'GET')).toBe(200);
+  });
+
+  it('answers with the status of the refusal', () => {
+    expect(bcErrorToHttp(new HttpRequestError(400, 'Invalid JSON body'))).toEqual({ status: 400, body: { error: 'Invalid JSON body' } });
+  });
+});
 
 describe('parseJsonBody', () => {
   it('resolves to parsed object for a valid JSON payload', async () => {
