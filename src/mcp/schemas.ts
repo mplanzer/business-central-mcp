@@ -178,7 +178,7 @@ export const QuerySchema = z.object({
   skip: z.number().int().min(0).optional().describe('Rows to skip ($skip), for paging: when hasMore is true, call again with skip increased by rowCount (keep the same orderby).'),
   orderby: z.string().optional().describe('OData $orderby expression. Examples: "displayName asc", "postingDate desc", "amount desc,number asc".'),
   expand: z.string().optional().describe('OData $expand for related entities. Examples: "salesLines", "customer($select=displayName)". Use sparingly — expanded entities increase response size significantly.'),
-  company: z.string().optional().describe('Override the BC company name for this query. Defaults to the server-configured company (BC_ODATA_COMPANY or first available company). Use when querying a specific company in a multi-company BC environment.'),
+  company: z.string().optional().describe('Company to read, by name (see bc_list_companies). Defaults to the current session company, then BC_ODATA_COMPANY, then the first company in BC. The result names the company it read.'),
 });
 
 const DataCompany = z.string().min(1).optional().describe('Company to run in (exact, case-sensitive name from bc_list_companies). Defaults to the current session company, then BC_ODATA_COMPANY, then the user\'s default company in BC.');
@@ -575,6 +575,7 @@ export const LookupSelectOutputSchema = z.object({
 
 export const QueryOutputSchema = z.object({
   entity: z.string(),
+  company: z.string().optional(),
   rows: z.array(z.unknown()),
   rowCount: z.number(),
   count: z.number().optional(),

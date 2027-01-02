@@ -165,7 +165,7 @@ The ones you are likely to touch:
 | `BC_USERNAME` / `BC_PASSWORD` | | On-prem credentials. Never set a password for BC Online |
 | `BC_CLIENT_ID` | | Entra app for OData and BC's MCP server on BC Online ([docs/saas.md](docs/saas.md)) |
 | `BC_PROFILE` | server default | Profile id, e.g. `BUSINESS MANAGER` |
-| `BC_ODATA_COMPANY` | first company | Company for `bc_query`, fallback for `bc_data_*` / `bc_api_*` |
+| `BC_ODATA_COMPANY` | first company | Company for `bc_query`, `bc_data_*` and `bc_api_*` before a session is open |
 | `BC_DOWNLOAD_DIR` | | Also save report and export downloads to disk |
 | `STATE_DIR` | `{cwd}/.state` | Cookies, tokens and the retry ledger |
 

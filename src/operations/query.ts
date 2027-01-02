@@ -23,6 +23,8 @@ export interface QueryInput {
 
 export interface QueryOutput {
   entity: string;
+  /** The company the rows come from; absent for the company-independent `companies` entity. */
+  company?: string;
   rows: unknown[];
   rowCount: number;
   count?: number;
@@ -31,8 +33,15 @@ export interface QueryOutput {
   hasMore: boolean;
 }
 
-/** Build the session-independent OData operation used by bc_query. */
-export function createQueryOperation(config: AppConfig, authProvider: IBCAuthProvider): QueryOperation {
+/**
+ * Build the session-independent OData operation used by bc_query. `sessionCompany` is the company
+ * of the live /csh session, so bc_switch_company carries over (as for bc_data_* / bc_api_*).
+ */
+export function createQueryOperation(
+  config: AppConfig,
+  authProvider: IBCAuthProvider,
+  sessionCompany: () => string | undefined,
+): QueryOperation {
   return new QueryOperation({
     odataUrl: config.bc.odataUrl,
     tenantId: config.bc.tenantId,
@@ -51,6 +60,7 @@ export function createQueryOperation(config: AppConfig, authProvider: IBCAuthPro
     // leftover BC_USERNAME/BC_PASSWORD (leaking on-prem credentials to the
     // cloud API, or masking a broken OAuth config against on-prem).
     requireBearer: config.bc.authMode === 'SaasWeb' || config.bc.authMode === 'SaasToken' || config.bc.authMode === 'OAuth',
+    sessionCompany,
   });
 }
 
@@ -59,11 +69,13 @@ export class QueryOperation {
   private readonly defaultTop: number;
   private readonly requireBearer: boolean;
   private readonly getAuthorization: ODataClientConfig['getAuthorization'];
+  private readonly sessionCompany: () => string | undefined;
 
-  constructor(config: ODataClientConfig, opts: { requireBearer?: boolean } = {}) {
+  constructor(config: ODataClientConfig, opts: { requireBearer?: boolean; sessionCompany?: () => string | undefined } = {}) {
     this.defaultTop = config.defaultTop ?? 100;
     this.requireBearer = opts.requireBearer ?? false;
     this.getAuthorization = config.getAuthorization;
+    this.sessionCompany = opts.sessionCompany ?? (() => undefined);
     this.client = new ODataClient(config);
   }
 
@@ -95,12 +107,14 @@ export class QueryOperation {
         skip: input.skip,
         orderby: input.orderby,
         expand: input.expand,
-        company: input.company,
+        // The client falls back to BC_ODATA_COMPANY, then the first company.
+        company: input.company || this.sessionCompany(),
       });
       const rows = result.rows.slice(0, top);
 
       return ok({
         entity: input.entity,
+        ...(result.company !== undefined ? { company: result.company } : {}),
         rows,
         rowCount: rows.length,
         count: result.count,

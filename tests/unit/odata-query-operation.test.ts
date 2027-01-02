@@ -46,6 +46,30 @@ describe('QueryOperation', () => {
     expect(result.value.rowCount).toBe(1);
   });
 
+  it('reads the session company, which a switch changes, before the configured one', async () => {
+    const companies = { ok: true, status: 200, body: { value: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }] } };
+    const fetchMock = vi.fn(async (url: unknown) => ({
+      ok: true, status: 200,
+      json: async () => (String(url).includes('/companies?') ? companies.body : { value: [] }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    let session: string | undefined;
+    const op = new QueryOperation(makeConfig({ defaultCompanyName: 'B' }), { sessionCompany: () => session });
+    const companyOf = async (company?: string) => {
+      const r = await op.execute({ entity: 'customers', company });
+      const url = String(fetchMock.mock.calls.at(-1)![0]);
+      return [r.ok && r.value.company, /companies\((\w+)\)/.exec(url)?.[1]];
+    };
+    expect(await companyOf()).toEqual(['B', 'b']); // no session yet: BC_ODATA_COMPANY
+    session = 'A';
+    expect(await companyOf()).toEqual(['A', 'a']);
+    session = 'C';
+    expect(await companyOf()).toEqual(['C', 'c']);
+    expect(await companyOf('b')).toEqual(['B', 'b']); // the parameter wins
+    const list = await op.execute({ entity: 'companies' });
+    expect(list.ok && 'company' in list.value).toBe(false);
+  });
+
   // Recorded flow 2026-11-24: top 3 over 5 customers answered hasMore:false (BC sends no
   // nextLink below its page size). One extra row is asked for and trimmed.
   it('reports hasMore when more rows exist than top, and passes skip', async () => {
@@ -229,7 +253,7 @@ describe('createQueryOperation requireBearer on SaasWeb', () => {
         authMode: 'SaasWeb',
       },
     } as AppConfig;
-    const op = createQueryOperation(config, uiAuth);
+    const op = createQueryOperation(config, uiAuth, () => undefined);
     const result = await op.execute({ entity: 'customers' });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe('OAUTH_NOT_CONFIGURED');
