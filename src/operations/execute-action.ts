@@ -12,7 +12,8 @@ import { cutLongStrings } from '../protocol/section-dto.js';
 import { decodeAddInCall } from '../protocol/business-chart.js';
 import { awaitsAnswer, collectAnswers, detectChangedSections, registerDialogs, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { isEffectivelyVisible } from '../protocol/visibility.js';
-import { fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
+import { SystemAction } from '../protocol/types.js';
+import { actions as treeActions, plainCaption, fields as treeFields, groupVisibility as treeGroupVisibility, fieldName, type KeyBy } from '../protocol/form-views.js';
 import type { FieldNode } from '../protocol/form-node.js';
 import { isInvalidBookmarkError } from '../session/rpc-error-classifier.js';
 import { actionReplaySafe } from '../protocol/replay-safety.js';
@@ -210,6 +211,9 @@ export class ExecuteActionOperation {
       return err(new InputValidationError([{ path: 'action', message: 'Provide exactly one of: action, cue, field.' }]));
     }
 
+    const noRow = this.deleteWithoutRow(input.pageContextId, input.action, input.section, input.bookmark ?? input.rowIndex);
+    if (noRow) return err(noRow);
+
     // Position the current row before a row-scoped action (Delete/Edit/View/...).
     // BC's row actions target `{repeater}/cr/c[0]` = the currently-selected row,
     // so without this a Delete/Edit would silently hit the wrong record.
@@ -227,6 +231,23 @@ export class ExecuteActionOperation {
     const out = await this.buildOutput(input.pageContextId, result.value, before, input.keyBy);
     const captured = await this.downloadService.capture(result.value.events);
     return ok({ ...out, messages: [...collectMessages(selected), ...out.messages], downloads: captured.downloads, externalUris: captured.externalUris });
+  }
+
+  /**
+   * Delete on a list needs its row named. BC deletes whichever row is current: the first one after
+   * opening, or one another call selected. "Delete" under any caption counts (its SystemAction).
+   */
+  private deleteWithoutRow(pageContextId: string, action: string, sectionId: string | undefined, row: string | number | undefined): InputValidationError | undefined {
+    const ctx = this.repo.get(pageContextId);
+    if (!ctx || row !== undefined) return undefined;
+    const resolved = resolveSection(ctx, sectionId);
+    if ('error' in resolved || !resolved.repeater) return undefined;
+    const name = plainCaption(action).toLowerCase();
+    const isDelete = name === 'delete' || treeActions(resolved.form.root).some(a =>
+      a.systemAction === SystemAction.Delete && plainCaption(a.properties.caption ?? '').toLowerCase() === name);
+    return isDelete
+      ? new InputValidationError([{ path: 'bookmark', message: `Nothing was sent: '${action}' on a list needs the row it deletes. Pass its bookmark (or rowIndex), or bookmarks for several rows.` }])
+      : undefined;
   }
 
   /** Selecting the row opened a dialog that waits for an answer: the action was not sent. */
