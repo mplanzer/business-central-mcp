@@ -30,7 +30,7 @@ function makeOp(events: BCEvent[], repo = makeRepoWithEmptyRepeater()) {
     executeAction: vi.fn(async () => ok({ success: true, events })),
     isCurrentRowOnlyAction: () => false,
   } as any;
-  const nav = { selectRow: vi.fn(async () => ok({})) } as any;
+  const nav = { selectRow: vi.fn(async () => ok({ events: [] })) } as any;
   const downloads = { capture: vi.fn(async () => ({ downloads: [], externalUris: [] })) } as any;
   return { op: new ExecuteActionOperation(actionService, repo, nav, downloads, 100), actionService };
 }
@@ -66,5 +66,47 @@ describe('rowIndex out of range (#51)', () => {
       expect(JSON.stringify(body)).toMatch(/INVALID_ARGUMENT/);
       expect(JSON.stringify(body)).not.toMatch(/Retry/);
     }
+  });
+});
+
+describe('Delete on a list without a row', () => {
+  const list = () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1', { isModal: false });
+    repo.applyEvents([{
+      type: 'FormCreated',
+      formId: 'F1',
+      controlTree: { t: 'lf', ServerId: 'F1', PageType: 1, Children: [
+        { t: 'ac', Caption: '&L\u00f6schen', SystemAction: 20 }, { t: 'ac', Caption: 'Post', SystemAction: 0 },
+        { t: 'rc', Columns: [{ t: 'rcc', Caption: 'No.' }] },
+      ] },
+    } as BCEvent]);
+    return repo;
+  };
+
+  // BC would delete the current row: the first one after opening, or another call's selection.
+  it.each(['Delete', 'delete', 'L\u00f6schen'])('refuses %s and sends nothing', async (action) => {
+    const { op, actionService } = makeOp([], list());
+    const result = await op.execute({ pageContextId: 'pc:1', action });
+    expect(!result.ok && result.error.code).toBe('INPUT_VALIDATION_ERROR');
+    expect(!result.ok && result.error.message).toContain('needs the row');
+    expect(actionService.executeAction).not.toHaveBeenCalled();
+  });
+
+  it('runs with a row, and leaves other actions alone', async () => {
+    const { op, actionService } = makeOp([], list());
+    await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmark: 'A' });
+    await op.execute({ pageContextId: 'pc:1', action: 'Delete', bookmarks: ['A', 'B'] });
+    await op.execute({ pageContextId: 'pc:1', action: 'Post' });
+    expect(actionService.executeAction).toHaveBeenCalledTimes(3);
+  });
+
+  it('deletes the record of a card without a row', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1', { isModal: false });
+    repo.applyEvents([{ type: 'FormCreated', formId: 'F1', controlTree: { t: 'lf', ServerId: 'F1', PageType: 0, Children: [{ t: 'ac', Caption: 'Delete', SystemAction: 20 }] } } as BCEvent]);
+    const { op, actionService } = makeOp([], repo);
+    await op.execute({ pageContextId: 'pc:1', action: 'Delete' });
+    expect(actionService.executeAction).toHaveBeenCalledTimes(1);
   });
 });
