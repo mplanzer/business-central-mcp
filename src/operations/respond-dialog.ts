@@ -73,7 +73,12 @@ export class RespondDialogOperation {
 
   async execute(input: RespondDialogInput): Promise<Result<RespondDialogOutput, BCError>> {
     const ctx = this.repo.get(input.pageContextId);
-    if (!ctx) return err(new PageContextNotFoundError(input.pageContextId));
+    if (!ctx) {
+      // A dialog is gone with its own page context (a parallel call closed it as No): opening the
+      // page again, as PAGE_CONTEXT_NOT_FOUND advises, would not bring it back.
+      const open = this.session.openFormIds.has(input.dialogFormId);
+      return err(open ? new PageContextNotFoundError(input.pageContextId) : new DialogNotOpenError(input.dialogFormId));
+    }
     // Our rule, stricter than BC's (see DialogNotOnTopError): a dialog with another one on top is
     // refused. BC exempts only the top dialog's owner; answering any other form under a modal
     // violates modality, and the recovery can reset the session (live: an AssistEdit page under

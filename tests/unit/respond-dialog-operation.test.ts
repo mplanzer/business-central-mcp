@@ -86,6 +86,14 @@ describe('RespondDialogOperation — dialog not on top', () => {
 
 describe('RespondDialogOperation — dialog no longer open', () => {
   // Live BC 29.0: sending the answer broke every later lookup of the session.
+  it('says so too when its page context went with it', async () => {
+    const session = makeSession({ openFormIds: new Set(['root-form-1']) });
+    const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());
+    const result = await op.execute({ pageContextId: 'pc:gone', dialogFormId: 'dlg1', response: 'yes' });
+    expect(session.invoke).not.toHaveBeenCalled();
+    expect(result.ok ? undefined : result.error.code).toBe('DIALOG_NOT_OPEN');
+  });
+
   it('refuses an answer, sending nothing', async () => {
     const session = makeSession({ openFormIds: new Set(['root-form-1']) });
     const op = new RespondDialogOperation(session, makeRepo(), makeDownloadService());

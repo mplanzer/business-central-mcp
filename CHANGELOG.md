@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   button for it, e.g. "ok" or "cancel" on a yes/no question. It answered `closed: false` without
   an error. The message names the responses that work; the advice for "abort" named "ok" and
   "cancel" even where they do nothing.
+- `bc_respond_dialog` answers `DIALOG_NOT_OPEN` for a dialog that closed together with its page context,
+  instead of advising to open the page again.
 
 ## [3.7.1] - 2026-12-25
 
