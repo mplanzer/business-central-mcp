@@ -339,6 +339,18 @@ describe('RespondDialogOperation: presses the dialog button', () => {
     expect(session.invoke.mock.calls[0][0]).toMatchObject({ type: 'InvokeAction', formId: 'D1', controlPath: 'server:c[1]/c[0]', systemAction: 300 });
   });
 
+  it('presses the visible button when a hidden one has the same SystemAction', async () => {
+    const session = makeSession();
+    const repo = dialogRepo([{ t: 'gc', Children: [
+      { t: 'ac', Caption: 'Close', SystemAction: 310, Visible: false },
+      { t: 'ac', Caption: 'Close', SystemAction: 310 },
+      { t: 'ac', Caption: 'Close', SystemAction: 350, Visible: false },
+    ] }]);
+    await new RespondDialogOperation(session, repo, makeDownloadService())
+      .execute({ pageContextId: 'pc:dlg', dialogFormId: 'D1', response: 'cancel' });
+    expect(session.invoke.mock.calls[0][0]).toMatchObject({ controlPath: 'server:c[0]/c[1]', systemAction: 310 });
+  });
+
   it('falls back to server:c[0] when the dialog has no such button', async () => {
     const session = makeSession();
     const repo = dialogRepo([{ t: 'gc', Children: [{ t: 'sc', Caption: 'Do you want to post?' }] }]);

@@ -222,7 +222,8 @@ const DEFAULT_RESPONSES: Record<DialogKind, DialogResponse[]> = {
   page: ['ok', 'cancel'],
 };
 
-const usableActions = (root: FormNode) => {
+/** The visible, enabled buttons of a form. */
+export const usableActions = (root: FormNode) => {
   const groupVis = treeGroupVisibility(root);
   return treeActions(root).filter(a => isEffectivelyVisible(root, a.controlPath, groupVis) && a.properties.enabled !== false);
 };

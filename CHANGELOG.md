@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "cancel" even where they do nothing.
 - `bc_respond_dialog` answers `DIALOG_NOT_OPEN` for a dialog that closed together with its page context,
   instead of advising to open the page again.
+- `bc_respond_dialog` presses the visible button when a dialog also has a hidden one of the same
+  kind. It pressed the hidden one, so "cancel" on such a page did nothing.
 
 ## [3.7.1] - 2026-12-25
 

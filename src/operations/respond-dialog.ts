@@ -4,7 +4,7 @@ import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
 import { SystemAction } from '../protocol/types.js';
-import { detectChangedSections, registerDialogs, registerOpenedPages, acceptedResponses, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
+import { detectChangedSections, registerDialogs, registerOpenedPages, acceptedResponses, usableActions, collectMessages, pageRoots, closedPagesIn, type ShownMessage, type OpenedDialog, type OpenedPage } from '../protocol/mutation-result.js';
 import { classifyBusinessError } from '../protocol/error-classifier.js';
 import { formClosed } from '../protocol/replay-safety.js';
 import { isLookupContext, lookupDismissed } from '../protocol/lookup-context.js';
@@ -163,7 +163,10 @@ export class RespondDialogOperation {
     // OK (nothing sent), and Cancel there left it open (live cronus291).
     const dialogForm = this.repo.getByFormId(input.dialogFormId)?.forms.get(input.dialogFormId);
     const dialogActions = dialogForm ? treeActions(dialogForm.root) : [];
-    const button = candidates.map(sa => dialogActions.find(a => a.systemAction === sa)).find(a => a !== undefined);
+    // The one the user sees first: a page can hold several with one SystemAction, and BC does nothing
+    // on the hidden one (live BC Online 29: Warehouse Employees opened by a question has three "Close").
+    const press = (actions: typeof dialogActions) => candidates.map(sa => actions.find(a => a.systemAction === sa)).find(a => a !== undefined);
+    const button = (dialogForm && press(usableActions(dialogForm.root))) ?? press(dialogActions);
     const systemAction = button?.systemAction ?? candidates[0]!;
     const result = await this.session.invoke(
       {
