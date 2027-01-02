@@ -32,6 +32,15 @@ describe('optionWriteValue', () => {
     expect(optionWriteValue([{ text: ' ', value: '0' }, { text: 'Item', value: '2' }], '0')).toBe(' ');
   });
 
+  // Live BC Online 29.2, "Blocked" and "Partner Type": BC refuses '' and takes a space.
+  it("sends the blank option's caption for an empty string", () => {
+    const blocked = [{ text: ' ', value: '0' }, { text: 'Ship', value: '1' }];
+    expect(optionWriteValue(blocked, '')).toBe(' ');
+    expect(optionWriteValue([{ text: '', value: '0' }, { text: 'Ship', value: '1' }], '')).toBe(' ');
+    expect(optionWriteValue(blocked, ' ')).toBe(' ');
+    expect(optionWriteValue(TYPE, '')).toBe(''); // no blank option: BC says so
+  });
+
   it('passes anything else through for BC to judge, and leaves non-option fields alone', () => {
     expect(optionWriteValue(TYPE, 'Foo')).toBe('Foo');
     expect(optionWriteValue(undefined, '1')).toBe('1');

@@ -2,7 +2,7 @@ import { ok, err, isErr, type Result } from '../core/result.js';
 import { BusinessError, InvalidBookmarkError, InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, FieldNotFoundError, AmbiguousFieldError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import type { BCEvent, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction, LoadFormInteraction } from '../protocol/types.js';
+import type { BCEvent, ValidationResultItem, RepeaterRow, ControlField, TabGroup, SaveValueInteraction, SetCurrentRowInteraction, ScrollRepeaterInteraction, LoadFormInteraction } from '../protocol/types.js';
 import type { Logger } from '../core/logger.js';
 import { resolveSection, type ResolvedSection } from '../protocol/section-resolver.js';
 import { fields as treeFields, tabs as treeTabs, actions as treeActions, groupVisibility as treeGroupVisibility, resolveField, resolveColumn, unresolvedName, columnName, findField, fieldName as nameOf, type KeyBy } from '../protocol/form-views.js';
@@ -120,7 +120,10 @@ export function optionWriteValue(
   if (!options || options.length === 0) return value;
   const fold = (t: string) => t.trim().toLowerCase();
   const typed = fold(value);
-  if (options.some(o => fold(o.text) === typed)) return value;
+  const named = options.find(o => fold(o.text) === typed);
+  // '' names the blank option, but BC refuses an empty string (live BC Online 29.2, "Blocked":
+  // "Your entry of '' is not an acceptable value") and takes the blank caption, a space.
+  if (named) return value === '' ? named.text || ' ' : value;
   const byValue = options.find(o => o.value === value.trim());
   if (!byValue) return value;
   const first = options.find(o => fold(o.text) === fold(byValue.text));
@@ -267,7 +270,9 @@ export function savesByItself(formRoot: FormNode | undefined, ctx: PageContext):
 /** BC's placeholder bookmark for a record it has not inserted yet (`DraftRecordN`). */
 const isDraft = (bookmark: string | undefined): boolean => bookmark?.startsWith('DraftRecord') === true;
 
-const NOT_SAVED = 'The page holds the value, but BC has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
+const STOPPED = 'The page holds the value, but BC has not saved it yet: an error stopped the call before the record was saved. BC saves it with the next write, or when you leave the record.';
+
+const NOT_SAVED = 'The page holds the value, but as far as BC told us it has not saved the record: another field of the record still holds a value BC rejected, and BC saves nothing until it is corrected. Write a valid value to that field; this one is then saved with it. If BC refuses it as well, an earlier save of the record failed and BC takes no more values for it: run Refresh, which discards what is not saved, and write again.';
 
 /** The row's bookmark after an answer: BC replaces it when it inserts or renames the record. */
 const bookmarkAfter = (bookmark: string, events: readonly BCEvent[]): string =>
@@ -350,6 +355,24 @@ function saveStillOwed(results: readonly FieldWriteResult[]): boolean {
 
 const errorTexts = (e: BCEvent): string[] => extractValidationErrors([e]).filter(r => r.Severity === 'Error').map(r => r.Description ?? '');
 const hasErrorResults = (e: BCEvent): boolean => errorTexts(e).length > 0;
+
+/**
+ * The call's events without the errors of fields that held a rejected value before the call and were
+ * not written by it: BC re-sends them with the answer to another field's write (live BC Online 29.2,
+ * vendor card: "Payment Terms Code" rejected, then "Name" written and saved). What they mean for the
+ * fields written is said by the status `notSaved`. An error on any other control is this call's.
+ */
+function withoutErrorsHeldBefore(events: BCEvent[], held: ReadonlySet<string>, written: ReadonlySet<string>): BCEvent[] {
+  if (held.size === 0) return events;
+  return events.map(e => {
+    if (!hasErrorResults(e) || e.type !== 'PropertyChanged') return e;
+    const kept = (e.changes['ValidationResults'] as ValidationResultItem[]).filter(r => {
+      const origin = r?.OriginatingControl;
+      return r?.Severity !== 'Error' || !origin?.controlPath || written.has(origin.controlPath) || !held.has(`${origin.formId ?? e.refFormId ?? e.formId} ${origin.controlPath}`);
+    });
+    return { ...e, changes: { ...e.changes, ValidationResults: kept } };
+  });
+}
 
 /**
  * The values BC reported for the current row's cells (`{repeater}/cr/c[N]`, `cr/c[N]/c[M]` in a
@@ -590,6 +613,8 @@ export class DataService {
       // rawRowIndex: a position in BC's loaded rows (a draft row is not in the shown view).
       if (index >= 0) options = { ...options, bookmark: undefined, rawRowIndex: index };
     }
+    const heldBefore = [...ctx.forms.keys()].flatMap(formId => this.session.validationErrorsOn(formId)
+      .filter(e => e.controlPath !== undefined && !isRowCell(e.controlPath)).map(e => `${formId} ${e.controlPath}`));
     let dialogOpenedBy: string | undefined;
     const names = Object.keys(fields);
     for (const [i, [name, value]] of Object.entries(fields).entries()) {
@@ -620,7 +645,10 @@ export class DataService {
         if (result.value.events) allEvents.push(...result.value.events);
         // An error BC raised fails the whole call (bc_write_data classifies these events), so
         // nothing more is sent: the next request would close an error dialog as its first step.
-        if (raisedError(result.value.events ?? [])) break;
+        if (raisedError(result.value.events ?? [])) {
+          results.push(...names.slice(i + 1).map(n => ({ fieldName: n, controlPath: '', status: 'notSent' as const, success: false, error: `Not written: writing '${name}' raised an error, so the call stopped.` })));
+          break;
+        }
         if (awaitsAnswer(result.value.events ?? [])) dialogOpenedBy = name;
       }
     }
@@ -643,14 +671,16 @@ export class DataService {
         }
       }
     }
+    const stopped = raisedError(allEvents) !== null;
     // Judged once the whole call is written: a later field can correct the rejected value, and that
     // write saves the ones BC had held back.
     return ok({
       results: results.map(({ saves, commit, ...r }) => {
+        if (stopped && commit === 'left' && r.success) return { ...r, status: 'notSaved' as const, success: false, warning: STOPPED };
         const judged = unlessUnsaved(r, blocked(saves));
         return unlessUnsaved(judged, partBlocks && commit !== undefined && r.echoed === true, PART_BLOCKS_SAVE);
       }),
-      events: allEvents,
+      events: withoutErrorsHeldBefore(allEvents, new Set(heldBefore), new Set(results.map(r => r.controlPath))),
     });
   }
 

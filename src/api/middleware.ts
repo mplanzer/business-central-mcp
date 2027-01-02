@@ -85,6 +85,8 @@ export function bcErrorToHttp(e: unknown): { status: number; body: Record<string
     body['sent'] = e.sent;
     if (!e.sent) body['hint'] = e.hint ?? LOCAL_BOOKMARK_HINT;
   }
+  // Which fields a failed write changed, and a dialog it left open (bc_write_data).
+  if (e.details) body['details'] = e.details;
   const status = e.authRequired ? 401
     : UNAVAILABLE_CODES.has(e.code) ? 503
     : 500;

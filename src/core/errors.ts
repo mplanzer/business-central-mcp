@@ -7,6 +7,8 @@ export abstract class BCError extends Error {
    * own HTTP-401 classification instead of needing registration in a
    * hand-maintained code list elsewhere. */
   public readonly authRequired: boolean = false;
+  /** What else the call has to report although it failed (bc_write_data: each field's outcome, a dialog still open). */
+  public details?: Readonly<Record<string, unknown>>;
   protected constructor(message: string, code: string, context?: Record<string, unknown>) {
     super(message);
     this.name = this.constructor.name;
@@ -16,7 +18,7 @@ export abstract class BCError extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
   }
   public toJSON(): Record<string, unknown> {
-    return { name: this.name, code: this.code, message: this.message, timestamp: this.timestamp.toISOString(), context: this.context };
+    return { name: this.name, code: this.code, message: this.message, timestamp: this.timestamp.toISOString(), context: this.context, ...(this.details ? { details: this.details } : {}) };
   }
 }
 export class ConnectionError extends BCError {

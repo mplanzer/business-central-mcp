@@ -9,6 +9,7 @@ import {
   errorHint,
   SessionLostError,
   CompanyNotRestoredError,
+  BCError,
   BusinessValidationError,
   BusinessError,
   CardPartStubError,
@@ -249,7 +250,11 @@ export function toBcErrorBody(
           ? like.hint ?? LOCAL_BOOKMARK_HINT
           : (like.code && errorHint(like.code)) || DEFAULT_NEXT[rule.code] || 'Retry the operation.',
   ];
-  const details = { ...detailsFor(like), ...extraDetails };
+  const reported = like instanceof BCError ? like.details : undefined;
+  if (Array.isArray(reported?.dialogsOpened) && reported.dialogsOpened.length > 0) {
+    nextSteps.unshift('A dialog is open in BC (details.dialogsOpened). Answer it with bc_respond_dialog first: any other call would close it or lose the session.');
+  }
+  const details = { ...detailsFor(like), ...(reported as ErrorDetails | undefined), ...extraDetails };
   return errorBody(
     tool,
     new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, !localBookmark && !otherCompany && rule.retryable, details),

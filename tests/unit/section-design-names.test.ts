@@ -74,7 +74,7 @@ describe('section ids by design name', () => {
 
 describe('design-named sections through the tools', () => {
   const D = 'factbox:Customer Details FactBox';
-  const session = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn() });
+  const session = (events: BCEvent[] = [completed]) => ({ invoke: vi.fn(async (_i: Record<string, unknown>) => ok(events)), removeOpenForm: vi.fn(), validationErrorsOn: () => [] });
   const exec = (repo: PageContextRepository, s: ReturnType<typeof session>) => new ExecuteActionOperation(
     new ActionService(s as never, repo, logger as never), repo, new NavigationService(s as never, repo, logger as never),
     { capture: async () => ({ downloads: [], externalUris: [] }) } as never, 100);

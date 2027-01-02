@@ -2,9 +2,10 @@ import { isOk, isErr, ok, err, type Result } from '../core/result.js';
 import { StaleContextError, type BCError } from '../core/errors.js';
 import type { DataService, FieldWriteResult } from '../services/data-service.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
-import { detectChangedSections, registerDialogs, extractValidationErrors, withoutClearedErrors, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
-import { classifyBusinessError, fieldMessages } from '../protocol/error-classifier.js';
+import { detectChangedSections, registerDialogs, extractValidationErrors, withoutClearedErrors, collectAnswers, collectMessages, type ShownMessage, type OpenedDialog } from '../protocol/mutation-result.js';
+import { classifyBusinessError, fieldMessages, raisedError } from '../protocol/error-classifier.js';
 import { writeDataReplaySafe } from '../protocol/replay-safety.js';
+import type { BCEvent } from '../protocol/types.js';
 import { resolveSectionId } from '../protocol/section-resolver.js';
 import type { KeyBy } from '../protocol/form-views.js';
 
@@ -83,7 +84,7 @@ export class WriteDataOperation {
 
     // Classify business errors before building the ok output.
     const bizErr = classifyBusinessError(events, this.repo, input.keyBy);
-    if (bizErr !== null) return err(bizErr);
+    if (bizErr !== null) return err(await this.withOutcome(bizErr, input, results, events));
 
     const ctx = this.repo.get(input.pageContextId);
     const changedSections = ctx ? detectChangedSections(ctx, events, input.keyBy) : [];
@@ -101,5 +102,29 @@ export class WriteDataOperation {
       messages: collectMessages(events),
       replaySafe: writeDataReplaySafe(results, dialogsOpened.length),
     });
+  }
+
+  /**
+   * A failed call can still have written fields and left a dialog open: the error says so, or the
+   * caller's next call would run into a dialog it has never heard of (live BC Online 29.2: a rejected
+   * credit limit beside a City that opened "ZIP Codes"; the next bc_open_page lost the session).
+   */
+  private async withOutcome<E extends BCError>(error: E, input: WriteDataInput, results: readonly FieldWriteResult[], events: BCEvent[]): Promise<E> {
+    const rejected = new Map(extractValidationErrors(events).filter(v => v.Severity === 'Error' && v.OriginatingControl?.controlPath)
+      // BC names a row's cell {repeater}/dv[N]/c[M]; we write it as {repeater}/cr/c[M].
+      .map(v => [v.OriginatingControl!.controlPath!.replace(/\/dv\[\d+\](?=\/)/, '/cr'), v.Description]));
+    const { dialogsOpened, messages } = await collectAnswers(this.repo, input.pageContextId, events);
+    const shown = messages.filter(m => m.type !== 'Error' && m.type !== 'Fatal');
+    error.details = {
+      results: results.map(({ events: own, controlPath, ...r }) => {
+        const why = rejected.get(controlPath) ?? raisedError(own ?? [])?.message;
+        if (why === undefined) return r;
+        const { newValue: _typed, warning: _warning, ...rest } = r;
+        return { ...rest, status: 'rejected', success: false, error: why };
+      }),
+      ...(dialogsOpened.length > 0 ? { dialogsOpened, requiresDialogResponse: true } : {}),
+      ...(shown.length > 0 ? { messages: shown } : {}),
+    };
+    return error;
   }
 }
