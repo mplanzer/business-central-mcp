@@ -244,7 +244,7 @@ export class FilterService {
         filterColumnId: columnBinderPath,
         filterValue: filter.value,
       };
-      this.logger.info(`[Filter] Filter(AddLine) on ${fpath}, column=${columnBinderPath}, value="${filter.value}"`);
+      this.logger.info(`[Filter] Filter(AddLine) on ${fpath}, column=${columnBinderPath}`);
       this.logger.info(`[Filter] repeater.controlPath=${currentResolved.repeater.controlPath}, formId=${currentResolved.form.formId}`);
 
       const addResult = await this.session.invoke(
@@ -288,7 +288,7 @@ export class FilterService {
       }
       if (line.kind === 'line' && line.empty) {
         const valuePath = line.valuePath;
-        this.logger.info(`[Filter] AddLine left ${valuePath} empty; SaveValue "${filter.value}"`);
+        this.logger.info(`[Filter] AddLine left ${valuePath} empty; sending the value with SaveValue`);
         const saveResult = await this.session.invoke(
           { type: 'SaveValue', formId: currentResolved.form.formId, controlPath: valuePath, newValue: filter.value },
           (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
@@ -324,7 +324,7 @@ export class FilterService {
 
     const updatedCtx = this.repo.get(pageContextId);
     if (!updatedCtx) return err(new ProtocolError('State lost after filter'));
-    this.logger.info(`[Filter] Filters applied on ${pageContextId}: ${filters.map(f => `${f.column}=${f.value}`).join(', ')}`);
+    this.logger.info(`[Filter] Filters applied on ${pageContextId}: ${filters.map(f => f.column).join(', ')}`);
     return ok(updatedCtx);
   }
 
