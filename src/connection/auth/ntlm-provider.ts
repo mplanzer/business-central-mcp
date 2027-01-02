@@ -2,6 +2,7 @@ import { ok, err, type Result } from '../../core/result.js';
 import { AuthenticationError, ConnectionError } from '../../core/errors.js';
 import { bindingFromBaseUrl, type IBCAuthProvider, type AuthResult, type ConnectionBinding } from './auth-provider.js';
 import { mergeSetCookies } from './set-cookie-merge.js';
+import { requestFailure, SIGN_IN_REQUEST_TIMEOUT_MS } from './request-limit.js';
 import { extractInputs } from './saas/html-extract.js';
 import type { Logger } from '../../core/logger.js';
 
@@ -10,6 +11,8 @@ interface NTLMProviderConfig {
   username: string;
   password: string;
   tenantId: string;
+  /** Limit per sign-in request (default SIGN_IN_REQUEST_TIMEOUT_MS). */
+  requestTimeoutMs?: number;
 }
 
 export class NTLMAuthProvider implements IBCAuthProvider {
@@ -23,6 +26,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
   ) {}
 
   async authenticate(): Promise<Result<AuthResult, AuthenticationError | ConnectionError>> {
+    const limitMs = this.config.requestTimeoutMs ?? SIGN_IN_REQUEST_TIMEOUT_MS;
     try {
       // Step 1: GET /SignIn
       const signInUrl = `${this.config.baseUrl}/SignIn?tenant=${this.config.tenantId}`;
@@ -30,6 +34,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
         method: 'GET',
         redirect: 'manual',
         headers: { 'User-Agent': 'BCMCPServer/2.0' },
+        signal: AbortSignal.timeout(limitMs),
       });
 
       const setCookies = getResponse.headers.getSetCookie?.() ?? [];
@@ -58,6 +63,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
           'User-Agent': 'BCMCPServer/2.0',
         },
         body: postBody.toString(),
+        signal: AbortSignal.timeout(limitMs),
       });
 
       // Detect rejected credentials. A successful sign-in 302-redirects to the
@@ -89,11 +95,12 @@ export class NTLMAuthProvider implements IBCAuthProvider {
         method: 'POST',
         redirect: 'manual',
         headers: { 'Cookie': this.cookies, 'User-Agent': 'BCMCPServer/2.0' },
+        signal: AbortSignal.timeout(limitMs),
       });
       const csrfCookies = csrfResponse.headers.getSetCookie?.() ?? [];
       if (csrfCookies.length > 0) this.cookies = mergeSetCookies(this.cookies, csrfCookies);
       const csrfBody = csrfResponse.ok
-        ? await csrfResponse.json().catch(() => undefined) as { csrfToken?: unknown } | undefined
+        ? await csrfResponse.json().catch((e: unknown) => { if (e instanceof Error && e.name === 'TimeoutError') throw e; return undefined; }) as { csrfToken?: unknown } | undefined
         : undefined;
       if (typeof csrfBody?.csrfToken !== 'string' || !csrfBody.csrfToken) {
         return err(new AuthenticationError(
@@ -112,7 +119,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
       // fetch failing to reach BC at all ("fetch failed"), so it is a retryable
       // outage, not bad credentials (issue #41).
       return err(new ConnectionError(
-        `Could not reach BC to sign in: ${e instanceof Error ? e.message : String(e)}`,
+        `Could not reach BC to sign in: ${requestFailure(e, limitMs)}`,
         { baseUrl: this.config.baseUrl, username: this.config.username }
       ));
     }

@@ -6,6 +6,7 @@ import { bindingFromBaseUrl, type IBCAuthProvider, type AuthResult, type Connect
 import { isSaasHost } from '../saas-url.js';
 import { OAuthTokenClient, type TokenSet } from './oauth-token-client.js';
 import { FileTokenCache, FilePendingDeviceCache } from './token-cache.js';
+import { SIGN_IN_REQUEST_TIMEOUT_MS } from './request-limit.js';
 import { mergeSetCookies } from './set-cookie-merge.js';
 
 export interface OAuthProviderConfig {
@@ -279,6 +280,7 @@ export class OAuthAuthProvider implements IBCAuthProvider {
             'User-Agent': 'BCMCPServer/2.0',
             ...(this.cookies ? { Cookie: this.cookies } : {}),
           },
+          signal: AbortSignal.timeout(SIGN_IN_REQUEST_TIMEOUT_MS),
         });
       } catch (e) {
         this.logger.warn(`SaaS web-session bootstrap failed: ${e instanceof Error ? e.message : String(e)}`);

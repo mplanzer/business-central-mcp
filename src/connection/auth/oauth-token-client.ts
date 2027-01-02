@@ -81,6 +81,7 @@ export class OAuthTokenClient {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: body.toString(),
+        signal: AbortSignal.timeout(TOKEN_REQUEST_TIMEOUT_MS),
       });
     } catch (e) {
       return err(new AuthenticationError(

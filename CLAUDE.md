@@ -98,6 +98,9 @@ Every session starts with an `OpenSession` RPC that returns `ServerSessionId`, `
 
 Reference: `BCSessionManager.ts` (v1), `NsServiceJsonRpcHostFactory.cs` (decompiled)
 
+### Sign-in Requests Have a Time Limit
+`fetch` has none, so a server that took the connection and never answered held a call for more than 500 s. Every sign-in request (`ntlm-provider.ts`, `saas-http.ts`, `oauth-token-client.ts`, the web-session bootstrap in `oauth-provider.ts`) gets `AbortSignal.timeout`, body included, and fails as a `ConnectionError` ("the server did not answer within 30 s"; the token client: `AuthenticationError`). Per request, so waiting for a push approval or a typed code is not cut short: it is many short polls, and one that fails is asked again until the 90 s deadline. `SessionManager` still retries the connect, so a silent server takes up to five rounds. A new `fetch` needs a limit too.
+
 ### WebSocket `/csh` Upgrade Requires an `Origin` Header (BC 28.3+)
 The `/csh` upgrade MUST carry an `Origin` header of the form `<scheme>://<host>[:port]` (no path). BC 28.3's web server (`Prod.Client.WebCoreApp`) runs `RequestOriginValidationMiddleware`, which 403s any WebSocket upgrade whose Origin is empty or cross-origin (`DisableWebSocketOriginValidation` defaults to false). The `ws` npm client sends no Origin unless told to, so `ConnectionFactory.create()` sets `headers['Origin']` from `auth.prepare().origin` (on-prem: `new URL(baseUrl).origin`; SaaS: `https://businesscentral.dynamics.com` — a cluster Origin is HTTP 500). Same-origin is always allowed; the header is a no-op on BC 28.0, which does not gate on origin. Do NOT put Origin in `getWebSocketHeaders()` — the HTTP report-download path reuses those headers and must not send it.
 
