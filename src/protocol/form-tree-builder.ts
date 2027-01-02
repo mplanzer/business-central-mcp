@@ -44,6 +44,7 @@ function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
     ...notifications.map((n, i) => buildNotification((n ?? {}) as Record<string, unknown>, i)),
   ];
   const metadata = metadataOf(obj);
+  const openFilter = typeof obj.Query === 'string' ? new URLSearchParams(obj.Query).get('filter') : null;
   return {
     type: 'lf',
     controlPath: 'server:',
@@ -56,6 +57,7 @@ function buildLogicalForm(obj: Record<string, unknown>): LogicalFormNode {
     ...(obj.IsBoundToSourceTable === false ? { unbound: true as const } : {}),
     ...(obj.IsBoundToTemporaryTable === true ? { temporary: true as const } : {}),
     ...(obj.IsModal === true ? { modal: true as const } : {}),
+    ...(openFilter ? { openFilter } : {}),
   };
 }
 

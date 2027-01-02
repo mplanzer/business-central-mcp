@@ -403,13 +403,13 @@ describe('FilterService.applyFilters on a list that opened as a dialog', () => {
     { Id: "112_Sales Invoice Header.3", Caption: 'No.', source: { field: 'No.' } },
     { Id: "112_Sales Invoice Header.79", Caption: 'Navn', source: { field: "Sell-to Cust's Name" } },
   ];
-  function setup(opts: { isModal?: boolean; columns?: Array<{ Id: string; Caption: string; source?: { field: string } }>; hasFilters?: boolean } = {}) {
+  function setup(opts: { isModal?: boolean; columns?: Array<{ Id: string; Caption: string; source?: { field: string } }>; hasFilters?: boolean; query?: string } = {}) {
     const repo = new PageContextRepository();
     repo.create('pc:list', 'L1', { isModal: opts.isModal ?? true });
     repo.applyToPage('pc:list', [{
       type: 'FormCreated', formId: 'L1', isReload: false,
       controlTree: {
-        t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Invoices', ...(opts.hasFilters ? { HasFiltersApplied: true } : {}),
+        t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Invoices', ...(opts.hasFilters ? { HasFiltersApplied: true } : {}), Query: opts.query,
         Children: [
           { t: 'filc', FilterColumns: opts.columns ?? COLUMNS, Children: [] },
           { t: 'rc', Columns: (opts.columns ?? COLUMNS).map((c, i) => ({ t: 'rcc', Caption: c.Caption, ColumnBinder: { Name: `c${i}` }, ColumnBinderPath: c.Id })) },
@@ -496,6 +496,43 @@ describe('FilterService.applyFilters on a list that opened as a dialog', () => {
       expect(tableNameCandidates('Sales CrMemo Header')[0]).toBe('Sales Cr.Memo Header');
       expect(tableNameCandidates('Sales Invoice Header')[0]).toBe('Sales Invoice Header');
       expect(tableNameCandidates('Item')).toEqual(['Item', 'Item.']);
+    });
+  });
+
+  // Live: "Apply Customer Entries" on a credit memo opens with the customer's number. Without it the
+  // list offered the entries of other customers.
+  describe('that opened with a filter of its own', () => {
+    const columns = [{ Id: '21_Cust Ledger Entry.3', Caption: 'Customer No.', source: { field: 'Customer No.' } }, { Id: '21_Cust Ledger Entry.5', Caption: 'Document Type', source: { field: 'Document Type' } }];
+    const own = "'Cust. Ledger Entry'.'Customer No.' IS 'C00010' AND 'Cust. Ledger Entry'.Open IS 'Yes'";
+    const open = () => setup({ columns, hasFilters: true, query: `page=232&filter=${encodeURIComponent(own)}` });
+
+    it('keeps it beside the caller\'s, and takes the table name from it', async () => {
+      const { session, service } = open();
+      session.invoke.mockResolvedValueOnce(ok([line('Invoice')])).mockResolvedValueOnce(ok(filtered(1)));
+      expect((await service.applyFilters('pc:list', [{ column: 'Document Type', value: 'Invoice' }])).ok).toBe(true);
+      expect(executes(session).map(e => e.userFilter)).toEqual([`${own} AND 'Cust. Ledger Entry'.'Document Type' IS 'Invoice'`]);
+    });
+
+    it('sets it again on clearFilters', async () => {
+      const { session, service } = open();
+      expect((await service.clearFilters('pc:list')).ok).toBe(true);
+      expect(executes(session).find(e => e.controlPath === 'server:').userFilter).toBe(own);
+    });
+
+    it('refuses a filter on its own column', async () => {
+      const { session, service } = open();
+      session.invoke.mockResolvedValueOnce(ok([line('10000')]));
+      expect(await service.applyFilters('pc:list', [{ column: 'Customer No.', value: '10000' }])).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR', message: expect.stringContaining('C00010') } });
+      expect(executes(session)).toEqual([]);
+    });
+
+    it('tries again after a call BC refused, though the value is in the line already', async () => {
+      const { session, service } = open();
+      session.invoke.mockResolvedValueOnce(ok([line('Foo')])).mockResolvedValueOnce(err(new ProtocolError('JSON-RPC error: {"message":"An error has occurred"}')));
+      await service.applyFilters('pc:list', [{ column: 'Document Type', value: 'Foo' }]);
+      session.invoke.mockResolvedValueOnce(ok([line('Foo')])).mockResolvedValueOnce(ok(filtered(1)));
+      await service.applyFilters('pc:list', [{ column: 'Document Type', value: 'Foo' }]);
+      expect(executes(session)).toHaveLength(2);
     });
   });
 

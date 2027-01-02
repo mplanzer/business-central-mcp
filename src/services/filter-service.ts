@@ -182,6 +182,11 @@ export function tableNameCandidates(stripped: string): string[] {
 /** The filters in view syntax, `'<table>'.'<field>' IS '<value>'`, by AL names (captions are refused), a quote doubled. */
 const viewText = (terms: readonly ViewTerm[], table: string) =>
   terms.map(t => `${quoted(table)}.${quoted(t.field)} IS ${quoted(t.value)}`).join(' AND ');
+const openFilterOf = (root: FormNode) => root.type === 'lf' && 'openFilter' in root ? root.openFilter : undefined;
+/** The table a filter in view syntax starts with. BC leaves the quotes out where the name needs none (`Open`). */
+const tableOf = (view: string) => /^'((?:[^']|'')+)'\./.exec(view)?.[1]?.replace(/''/g, "'") ?? /^(\w+)\./.exec(view)?.[1];
+const filtersOn = (view: string, field: string) => view.includes(`.${quoted(field)} IS `) || new RegExp(`\\.${field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} IS `).test(view);
+
 const quoted = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /** BC answered the request with an error, and the session goes on. */
@@ -368,13 +373,20 @@ export class FilterService {
       const ran = (events: readonly BCEvent[]) => refilled(events, currentResolved.repeater!.controlPath, formId);
       // An unchanged line proves nothing there either, unless its filter was applied before: a call
       // that failed below leaves the value in the line.
-      const pending = line.kind !== 'unchanged' || (others.length === mine.length && !inherited);
+      const openFilter = openFilterOf(currentResolved.form.root);
+      const onOpenColumn = !!term && openFilter !== undefined && filtersOn(openFilter, term.field);
+      const pending = line.kind !== 'unchanged' || (others.length === mine.length && (!inherited || openFilter !== undefined) && !onOpenColumn);
       if (currentCtx.isModal && pending && !awaitsAnswer(own) && !ran(own) && !filterRefusal(own, fpath, formId)) {
-        const terms = [...others.map(f => f.term), term];
-        if (inherited || terms.includes(undefined)) {
+        const terms = [...others.map(f => f.term).filter(t => !t || !openFilter || !filtersOn(openFilter, t.field)), term];
+        // A lookup opens with its own filter (live: "Apply Customer Entries" with the customer's number,
+        // ZIP Codes with the country). It stays: without it the list offers other customers' entries.
+        if (onOpenColumn) {
+          return err(badValue(filter, `this list is a dialog that opened with its own filter on that column, which stays (${openFilter})`));
+        }
+        if ((inherited && !openFilter) || terms.includes(undefined)) {
           return err(notApplied(filter, inherited ? 'this list is a dialog that opened with a filter of its own' : 'this list is a dialog, and BC does not name the column in a way a filter can use there'));
         }
-        const executed = await this.executeView(formId, terms as ViewTerm[]);
+        const executed = await this.executeView(formId, terms as ViewTerm[], openFilter);
         if (isErr(executed)) {
           // Only BC's own refusal is a verdict on the filter; a lost session or a timeout stays what it is.
           if (!isRefusal(executed.error)) return executed;
@@ -450,11 +462,12 @@ export class FilterService {
     //      + refill (FilterInteraction.ExecuteFilter), clears the stored filter from the view.
     //   3. Execute on the filter control: raises FilterExecuted, so the session stores the
     //      now-empty filters and the page opens unfiltered next time.
-    // Page-defined filters (SourceTableView, AL SetFilter) are not in UserFilter and stay.
+    // Page-defined filters (SourceTableView, AL SetFilter) are not in UserFilter and stay. The one a
+    // dialog list opened with is, so step 2 sets it again (live: 49 entries of other customers).
     const steps: FilterInteraction[] = fpath
       ? [
           { type: 'Filter', formId, controlPath: fpath, filterOperation: FilterOperation.Reset },
-          { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: '' },
+          { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: ctx.isModal ? openFilterOf(resolved.form.root) ?? '' : '' },
           { type: 'Filter', formId, controlPath: fpath, filterOperation: FilterOperation.Execute, filterColumnId: '', filterValue: '' },
         ]
       : [{ type: 'Filter', formId, controlPath: resolved.repeater.controlPath, filterOperation: FilterOperation.Reset }];
@@ -479,13 +492,14 @@ export class FilterService {
   }
 
   /** `Execute` with the terms as the form's `UserFilter`, finding the table's AL name on the first call. */
-  private async executeView(formId: string, terms: readonly ViewTerm[]): Promise<Result<BCEvent[], ProtocolError>> {
+  private async executeView(formId: string, terms: readonly ViewTerm[], openFilter?: string): Promise<Result<BCEvent[], ProtocolError>> {
     const { table } = terms.at(-1)!;
-    const known = this.tableNames.get(table);
+    const named = openFilter !== undefined ? tableOf(openFilter) : undefined;
+    const known = this.tableNames.get(table) ?? (named !== undefined && withoutDots(named) === withoutDots(table) ? named : undefined);
     let last: Result<BCEvent[], ProtocolError> | undefined;
     for (const name of known !== undefined ? [known] : tableNameCandidates(table)) {
       last = await this.session.invoke(
-        { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: viewText(terms, name) },
+        { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: [...(openFilter ? [openFilter] : []), viewText(terms, name)].join(' AND ') },
         (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
       );
       if (isOk(last) && !raisedError(last.value)) this.tableNames.set(table, name);

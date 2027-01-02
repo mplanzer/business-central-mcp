@@ -177,6 +177,8 @@ export interface LogicalFormNode extends NodeBase<'lf'> {
   readonly temporary?: true;
   /** Wire `IsModal: true`: the form runs modally (a dialog, a lookup, a request page). */
   readonly modal?: true;
+  /** The filter the form opened with, in view syntax (`filter` of the wire `Query`), e.g. a lookup's own. */
+  readonly openFilter?: string;
 }
 
 export interface GroupNode extends NodeBase<'gc'> {
