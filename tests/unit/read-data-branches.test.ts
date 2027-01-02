@@ -22,6 +22,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { ReadDataOperation } from '../../src/operations/read-data.js';
+import { DataService } from '../../src/services/data-service.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { ok, err } from '../../src/core/result.js';
 import { ProtocolError, SectionNotFoundError, TabNotFoundError } from '../../src/core/errors.js';
@@ -234,6 +235,20 @@ describe('ReadDataOperation — section resolution (uncovered)', () => {
 });
 
 describe('ReadDataOperation — tab filtering (uncovered)', () => {
+  it('leaves out a field of another tab with the same name', async () => {
+    const repo = new PageContextRepository();
+    repo.create('pc:1', 'F1');
+    const tab = (caption: string, address: string) => ({ t: 'gc', Caption: caption, Children: [{ t: 'sc', Caption: 'Address', StringValue: address, Editable: true }] });
+    repo.applyToPage('pc:1', [{
+      type: 'FormCreated', formId: 'F1', isReload: false,
+      controlTree: { t: 'lf', ServerId: 'F1', PageType: 2, Caption: 'Sales Order', Children: [tab('General', 'Sell-to'), tab('Shipping', 'Ship-to')] },
+    } as BCEvent]);
+    const dataService = new DataService({} as never, repo, { info() {}, warn() {}, error() {}, debug() {} });
+    const op = new ReadDataOperation(dataService, makeFilterService(), makeSortService(), repo);
+    const r = await op.execute({ pageContextId: 'pc:1', tab: 'shipping' });
+    expect(r.ok && r.value.section.fields!.map(f => [f.tab, f.value])).toEqual([['Shipping', 'Ship-to']]);
+  });
+
   it('filters fields to those belonging to the named tab when tab matches', async () => {
     const repo = new PageContextRepository();
     makeCardPageContext(repo, 'pc:1', 'F1');

@@ -188,11 +188,13 @@ export class ReadDataOperation {
         if (!matchingTab) {
           return err(new TabNotFoundError(input.tab, tabsResult.value.map(t => t.caption)));
         }
-        const tabFieldCaptions = new Set(matchingTab.fields.map(f => f.caption.toLowerCase()));
-        materialized = {
-          ...materialized,
-          fields: materialized.fields.filter(f => tabFieldCaptions.has(f.name.toLowerCase())),
-        };
+        // Header fields name their tab; names repeat across tabs (Sales Order 42: three "Address").
+        // Other sections have no `tab` on their fields, so there the group's field names decide.
+        const names = new Set(matchingTab.fields.map(f => f.caption.toLowerCase()));
+        const onTab = materialized.tabs
+          ? (f: SectionField) => f.tab === matchingTab.caption
+          : (f: SectionField) => names.has(f.name.toLowerCase());
+        materialized = { ...materialized, fields: materialized.fields.filter(onTab) };
       }
     }
 
