@@ -1,7 +1,8 @@
-import { ok, err, isErr, type Result } from '../core/result.js';
+import { ok, err, isErr, isOk, type Result } from '../core/result.js';
 import { InputValidationError, ProtocolError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import { allMessages, awaitsAnswer } from '../protocol/mutation-result.js';
+import { isFatalRpcError } from '../session/rpc-error-classifier.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
 import type { PageContext } from '../protocol/page-context.js';
@@ -25,7 +26,7 @@ interface ActiveFilter {
   value: string;
   names: { caption: string; designName: string };
   /** The same filter in BC's view syntax; undefined when its names are not known. */
-  term: string | undefined;
+  term: ViewTerm | undefined;
 }
 
 const ownForm = (e: { formId: string; refFormId?: string }) => e.refFormId ?? e.formId;
@@ -146,21 +147,48 @@ const reportsFilter = (events: readonly BCEvent[], columnPath: string, formId: s
   events.some(e => e.type === 'PropertyChanged' && ownForm(e) === formId
     && ((e.controlPath === columnPath && e.changes['IsFiltered'] === true) || (e.controlPath === 'server:' && !!e.changes['UserFilter'])));
 
-/**
- * A filter in the view syntax `UserFilter` takes: `'<table>'.'<field>' IS '<value>'`, by AL names
- * (captions are refused), a quote doubled. Undefined when the filter control does not name the
- * column's field. `id` is `<table id>_<table name>.<field no>`.
- */
-function viewTerm(root: FormNode, id: string, value: string): string | undefined {
+/** A filter for `UserFilter`. `table` is the name in the column's id, which lacks the dots of the AL name. */
+interface ViewTerm { table: string; field: string; value: string }
+
+/** Undefined when the filter control does not name the column's field. `id` is `<table id>_<table name>.<field no>`. */
+function viewTerm(root: FormNode, id: string, value: string): ViewTerm | undefined {
   for (const n of walkTree(root)) {
     if (n.type !== 'filc') continue;
     const field = (n as FilterNode).filterColumns?.find(c => c.id === id)?.field;
     const table = /^\d+_(.+?)(?:\.\d+)+$/.exec(id)?.[1];
-    if (field && table) return `${quoted(table)}.${quoted(field)} IS ${quoted(value)}`;
+    if (field && table) return { table, field, value };
   }
   return undefined;
 }
+
+/** Words BC's own table names end with a dot ("Cust. Ledger Entry", "No. Series", "Customer Templ."). */
+const ABBREVIATION = /^(Acc|Adj|Alloc|Appln|Assgnt|Bal|Bus|Calc|Comm|Cr|Curr|Cust|Dim|Disc|Distr|Doc|Dtld|Exch|Fin|Gen|Inv|Jnl|Ledg|Mfg|Mgt|No|Prod|Purch|Qty|Ref|Rel|Reserv|Ret|Serv|Std|Templ|Vend|Whse)$/;
+const MAX_TABLE_NAMES = 32;
+
+/**
+ * The AL names a column id's table name can stand for, likeliest first: BC leaves the dots out of
+ * the id ("308_No Series.1", "1381_Customer Templ.1") and nothing else a dialog sends holds the
+ * full name. Trying is safe: BC refuses a name that is not the page's table, and the session goes on.
+ */
+export function tableNameCandidates(stripped: string): string[] {
+  const words = stripped.replace(/\bCrMemo\b/g, 'Cr.Memo').split(' ');
+  const likely = words.reduce((mask, w, i) => ABBREVIATION.test(w) ? mask | (1 << i) : mask, 0);
+  const distance = (mask: number) => (mask ^ likely).toString(2).replace(/0/g, '').length;
+  const masks = Array.from({ length: 1 << Math.min(words.length, 6) }, (_, m) => m).sort((a, b) => distance(a) - distance(b));
+  const name = (mask: number) => words.map((w, i) => mask & (1 << i) ? `${w}.` : w).join(' ');
+  return [...new Set([name(likely), stripped, ...masks.map(name)])].slice(0, MAX_TABLE_NAMES);
+}
+
+/** The filters in view syntax, `'<table>'.'<field>' IS '<value>'`, by AL names (captions are refused), a quote doubled. */
+const viewText = (terms: readonly ViewTerm[], table: string) =>
+  terms.map(t => `${quoted(table)}.${quoted(t.field)} IS ${quoted(t.value)}`).join(' AND ');
 const quoted = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** BC answered the request with an error, and the session goes on. */
+const isRefusal = (e: ProtocolError) => e.message.startsWith('JSON-RPC error') && !isFatalRpcError(e.message);
+/** BC's refusal names the table it was sent, in any language; one about the value does not. */
+const namesTable = (e: ProtocolError, table: string) => withoutDots(e.message).includes(withoutDots(table));
+const withoutDots = (t: string) => t.replace(/\./g, '');
 
 const activeKey = (pageContextId: string, sectionId?: string) => `${pageContextId}|${sectionId ?? 'header'}`;
 
@@ -195,6 +223,8 @@ export class FilterService {
   private readonly filtered = new Set<string>();
   /** Filters applied per page context + section, echoed by bc_read_data. */
   private readonly active = new Map<string, ActiveFilter[]>();
+  /** The AL table name BC accepted, by the name without dots in the column ids. */
+  private readonly tableNames = new Map<string, string>();
 
   constructor(
     private readonly session: BCSession,
@@ -344,11 +374,14 @@ export class FilterService {
         if (inherited || terms.includes(undefined)) {
           return err(notApplied(filter, inherited ? 'this list is a dialog that opened with a filter of its own' : 'this list is a dialog, and BC does not name the column in a way a filter can use there'));
         }
-        const executed = await this.session.invoke(
-          { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: terms.join(' AND ') },
-          (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
-        );
-        if (isErr(executed)) return err(notApplied(filter, `this list is a dialog, and BC refused the filter there (${executed.error.message})`));
+        const executed = await this.executeView(formId, terms as ViewTerm[]);
+        if (isErr(executed)) {
+          // Only BC's own refusal is a verdict on the filter; a lost session or a timeout stays what it is.
+          if (!isRefusal(executed.error)) return executed;
+          return err(namesTable(executed.error, term!.table)
+            ? notApplied(filter, `this list is a dialog, and BC did not accept a name for its table '${term!.table}'`)
+            : badValue(filter, 'BC refused the value. Write it as the page shows it'));
+        }
         this.repo.applyToPage(pageContextId, executed.value);
         answers.push(...executed.value);
         const executeError = raisedError(executed.value);
@@ -443,5 +476,21 @@ export class FilterService {
     if (!updatedCtx) return err(new ProtocolError('State lost after clear'));
     this.logger.info(`[Filter] Filters cleared on ${pageContextId}`);
     return ok(updatedCtx);
+  }
+
+  /** `Execute` with the terms as the form's `UserFilter`, finding the table's AL name on the first call. */
+  private async executeView(formId: string, terms: readonly ViewTerm[]): Promise<Result<BCEvent[], ProtocolError>> {
+    const { table } = terms.at(-1)!;
+    const known = this.tableNames.get(table);
+    let last: Result<BCEvent[], ProtocolError> | undefined;
+    for (const name of known !== undefined ? [known] : tableNameCandidates(table)) {
+      last = await this.session.invoke(
+        { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: viewText(terms, name) },
+        (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
+      );
+      if (isOk(last) && !raisedError(last.value)) this.tableNames.set(table, name);
+      if (isOk(last) || !isRefusal(last.error) || !namesTable(last.error, table)) return last;
+    }
+    return last!;
   }
 }

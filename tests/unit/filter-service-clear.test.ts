@@ -9,7 +9,7 @@
 // These tests confirm the interaction shape without hitting BC.
 
 import { describe, it, expect, vi } from 'vitest';
-import { FilterService } from '../../src/services/filter-service.js';
+import { FilterService, tableNameCandidates } from '../../src/services/filter-service.js';
 import { ClosePageOperation } from '../../src/operations/close-page.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
 import { FilterOperation } from '../../src/protocol/types.js';
@@ -403,7 +403,7 @@ describe('FilterService.applyFilters on a list that opened as a dialog', () => {
     { Id: "112_Sales Invoice Header.3", Caption: 'No.', source: { field: 'No.' } },
     { Id: "112_Sales Invoice Header.79", Caption: 'Navn', source: { field: "Sell-to Cust's Name" } },
   ];
-  function setup(opts: { isModal?: boolean; columns?: unknown[]; hasFilters?: boolean } = {}) {
+  function setup(opts: { isModal?: boolean; columns?: Array<{ Id: string; Caption: string; source?: { field: string } }>; hasFilters?: boolean } = {}) {
     const repo = new PageContextRepository();
     repo.create('pc:list', 'L1', { isModal: opts.isModal ?? true });
     repo.applyToPage('pc:list', [{
@@ -412,7 +412,7 @@ describe('FilterService.applyFilters on a list that opened as a dialog', () => {
         t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Invoices', ...(opts.hasFilters ? { HasFiltersApplied: true } : {}),
         Children: [
           { t: 'filc', FilterColumns: opts.columns ?? COLUMNS, Children: [] },
-          { t: 'rc', Columns: COLUMNS.map((c, i) => ({ t: 'rcc', Caption: c.Caption, ColumnBinder: { Name: `c${i}` }, ColumnBinderPath: c.Id })) },
+          { t: 'rc', Columns: (opts.columns ?? COLUMNS).map((c, i) => ({ t: 'rcc', Caption: c.Caption, ColumnBinder: { Name: `c${i}` }, ColumnBinderPath: c.Id })) },
         ],
       },
     } as BCEvent]);
@@ -449,6 +449,54 @@ describe('FilterService.applyFilters on a list that opened as a dialog', () => {
     await service.applyFilters('pc:list', [{ column: 'No.', value: '103' }]);
     expect((await service.applyFilters('pc:list', [{ column: 'No.', value: '104' }])).ok).toBe(true);
     expect(executes(session)[1].userFilter).toBe("'Sales Invoice Header'.'No.' IS '104'");
+  });
+
+  // Live: ids "1381_Customer Templ.1", "308_No Series.1"; BC takes only the name with its dots.
+  describe('on a table whose name holds a dot', () => {
+    const columns = [{ Id: '1381_Customer Xyz Templ.1', Caption: 'No.', source: { field: 'Code' } }, { Id: '1381_Customer Xyz Templ.2', Caption: 'Navn', source: { field: 'Name' } }];
+    const refuses = (text: string) => err(new ProtocolError(`JSON-RPC error: {"code":-32000,"message":"${text}"}`));
+    const dialog = (accepts: string, value = refuses('An error has occurred')) => {
+      const s = setup({ columns });
+      s.session.invoke.mockImplementation(async (i: any) => {
+        if (i.filterOperation !== FilterOperation.Execute) return ok([line('x')]);
+        const table = /^'(.+?)'/.exec(i.userFilter)![1]!;
+        if (table !== accepts) return refuses(`Table ${table.replace(/\./g, '')} is not the current table for the page.`);
+        return i.userFilter.includes('bad') ? value : ok([...filtered(0), ...filtered(1)]);
+      });
+      return s;
+    };
+
+    it('finds the name once and keeps it', async () => {
+      const { session, service } = dialog('Customer Xyz. Templ.');
+      expect((await service.applyFilters('pc:list', [{ column: 'No.', value: 'A' }])).ok).toBe(true);
+      const tried = executes(session).length;
+      expect((await service.applyFilters('pc:list', [{ column: 'Navn', value: 'B' }])).ok).toBe(true);
+      expect(executes(session)).toHaveLength(tried + 1);
+      expect(executes(session).at(-1).userFilter).toBe("'Customer Xyz. Templ.'.'Code' IS 'A' AND 'Customer Xyz. Templ.'.'Name' IS 'B'");
+    });
+
+    it('calls a value BC refuses the caller\'s input, and tries no other name for it', async () => {
+      const { session, service } = dialog('Customer Xyz Templ.');
+      const result = await service.applyFilters('pc:list', [{ column: 'No.', value: 'bad' }]);
+      expect(result).toMatchObject({ ok: false, error: { code: 'INPUT_VALIDATION_ERROR' } });
+      expect(executes(session)).toHaveLength(1);
+    });
+
+    it('fails when BC takes no name, and passes on a lost session', async () => {
+      const none = dialog('Something else');
+      expect(await none.service.applyFilters('pc:list', [{ column: 'No.', value: 'A' }])).toMatchObject({ ok: false, error: { code: 'PROTOCOL_ERROR' } });
+      const lost = setup({ columns });
+      lost.session.invoke.mockResolvedValueOnce(ok([line('A')])).mockResolvedValueOnce(err(new ProtocolError('Session is dead')));
+      expect(await lost.service.applyFilters('pc:list', [{ column: 'No.', value: 'A' }])).toMatchObject({ ok: false, error: { message: 'Session is dead' } });
+    });
+
+    it('tries the usual abbreviations first', () => {
+      expect(tableNameCandidates('Customer Templ')[0]).toBe('Customer Templ.');
+      expect(tableNameCandidates('Cust Ledger Entry')[0]).toBe('Cust. Ledger Entry');
+      expect(tableNameCandidates('Sales CrMemo Header')[0]).toBe('Sales Cr.Memo Header');
+      expect(tableNameCandidates('Sales Invoice Header')[0]).toBe('Sales Invoice Header');
+      expect(tableNameCandidates('Item')).toEqual(['Item', 'Item.']);
+    });
   });
 
   it('fails, and lists no filter, when BC refuses it or still does not filter', async () => {
