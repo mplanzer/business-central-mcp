@@ -192,14 +192,14 @@ describe('RoleCenterHydrationStrategy — repo.applyToPage', () => {
 // ── error resilience ────────────────────────────────────────────────────────────
 
 describe('RoleCenterHydrationStrategy — error resilience', () => {
-  it('does not throw when invoke returns err()', async () => {
+  it('returns the error when invoke returns err()', async () => {
     const session = {
       invoke: vi.fn(async () => err(new Error('session dead'))),
     };
     const repo = makeRepo();
     const strategy = new RoleCenterHydrationStrategy(session as any, repo);
 
-    await expect(strategy.hydrate('pc:rc', 'child-err')).resolves.toBeUndefined();
+    await expect(strategy.hydrate('pc:rc', 'child-err')).resolves.toMatchObject({ ok: false, error: { message: 'session dead' } });
   });
 
   it('accepts any childFormId string (does not validate against repo)', async () => {
@@ -210,7 +210,7 @@ describe('RoleCenterHydrationStrategy — error resilience', () => {
     const strategy = new RoleCenterHydrationStrategy(session as any, repo);
 
     // Even with an unknown pcId the invoke still fires; applyToPage is a no-op on unknown pcId.
-    await expect(strategy.hydrate('unknown-pc', 'unknown-child')).resolves.toBeUndefined();
+    await expect(strategy.hydrate('unknown-pc', 'unknown-child')).resolves.toMatchObject({ ok: true });
     expect(session.invoke).toHaveBeenCalledTimes(1);
   });
 });

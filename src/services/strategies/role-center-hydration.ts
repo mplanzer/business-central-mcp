@@ -22,7 +22,8 @@
  * Microsoft.Dynamics.Framework.UI.Client.LogicalControlSerializer.cs.
  */
 
-import { isOk } from '../../core/result.js';
+import { isErr, ok, type Result } from '../../core/result.js';
+import type { ProtocolError } from '../../core/errors.js';
 import type { BCSession } from '../../session/bc-session.js';
 import type { PageContextRepository } from '../../protocol/page-context-repo.js';
 import type { InvokeActionInteraction } from '../../protocol/types.js';
@@ -40,8 +41,9 @@ export class RoleCenterHydrationStrategy {
    *
    * @param pageContextId - The owning page context (events applied here).
    * @param childFormId   - The server-side formId of the hosted CardPart.
+   * @returns The failed Refresh: the cues then still show their "0" stubs.
    */
-  async hydrate(pageContextId: string, childFormId: string): Promise<void> {
+  async hydrate(pageContextId: string, childFormId: string): Promise<Result<void, ProtocolError>> {
     // Cue StringValues are computed server-side in response to a Refresh on
     // the hosted CardPart. Without this, cue tiles parse correctly but their
     // values stay at the initial "0" stub.
@@ -60,8 +62,8 @@ export class RoleCenterHydrationStrategy {
       (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',
     );
 
-    if (isOk(refreshResult)) {
-      this.repo.applyToPage(pageContextId, refreshResult.value);
-    }
+    if (isErr(refreshResult)) return refreshResult;
+    this.repo.applyToPage(pageContextId, refreshResult.value);
+    return ok(undefined);
   }
 }

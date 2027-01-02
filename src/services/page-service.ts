@@ -137,7 +137,10 @@ export class PageService {
     // action-opened-page paths so those targets get their lines section too.
     // Not while BC waits for an answer: another request would make the modal reconcile close the dialog.
     const beside = events.filter(e => e !== dialogOpened);
-    if (!awaitsAnswer(beside)) await this.childFormHydration.hydrate(pageContextId, events);
+    if (!awaitsAnswer(beside)) {
+      const loaded = await this.childFormHydration.hydrate(pageContextId, events);
+      if (isErr(loaded)) return loaded;
+    }
     // A null Bookmark is left out of the reply and reported later (LogicalFormSerializer,
     // LogicalFormObserver), so it can come with the parts. Checked again only then.
     if (!namedAtOnce) {

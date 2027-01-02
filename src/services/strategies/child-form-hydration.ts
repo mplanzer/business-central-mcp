@@ -1,5 +1,6 @@
 // src/services/strategies/child-form-hydration.ts
-import { isOk } from '../../core/result.js';
+import { err, isErr, ok, type Result } from '../../core/result.js';
+import type { ProtocolError } from '../../core/errors.js';
 import type { BCSession } from '../../session/bc-session.js';
 import type { PageContextRepository } from '../../protocol/page-context-repo.js';
 import type { Logger } from '../../core/logger.js';
@@ -7,7 +8,7 @@ import type { BCEvent, LoadFormInteraction, InvokeActionInteraction } from '../.
 import { walkTree } from '../../protocol/form-tree-walk.js';
 import { isFormHostNode } from '../../protocol/form-node.js';
 import { fields as treeFields, cues as treeCues, repeaters as treeRepeaters } from '../../protocol/form-views.js';
-import type { SectionKind } from '../../protocol/section-resolver.js';
+import type { SectionDescriptor, SectionKind } from '../../protocol/section-resolver.js';
 import { RoleCenterHydrationStrategy } from './role-center-hydration.js';
 
 /** Section kinds that are auto-loaded when a page (or a drilled/action-opened target) is hydrated. */
@@ -33,9 +34,15 @@ export class ChildFormHydrationStrategy {
     this.roleCenterHydration = new RoleCenterHydrationStrategy(session, repo);
   }
 
-  async hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<void> {
+  /**
+   * An error means the session ended meanwhile, and the page with it. When BC only refuses to load
+   * one part, the page is kept and that section is marked `notLoaded`: what it holds then are the
+   * zeros and blanks of its control tree, which read like data (live, BC Online 29.2: a connection
+   * cut under the first LoadForm answered ok with every cue at 0).
+   */
+  async hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<Result<void, ProtocolError>> {
     const ctx = this.repo.get(pageContextId);
-    if (!ctx) return;
+    if (!ctx) return ok(undefined);
 
     // Collect child form IDs to load data for
     const childFormIds: string[] = [];
@@ -86,7 +93,7 @@ export class ChildFormHydrationStrategy {
 
     // Load data for all child forms (only lines subpage and key parts, skip most factboxes)
     const updatedCtx = this.repo.get(pageContextId);
-    if (!updatedCtx) return;
+    if (!updatedCtx) return ok(undefined);
 
     for (const childFormId of childFormIds) {
       // Only load data for sections whose kind is in the auto-load list
@@ -94,80 +101,11 @@ export class ChildFormHydrationStrategy {
       if (!section) continue;
       if (!this.autoLoadSections.includes(section.kind)) continue;
 
-      // Step 1: LoadForm to initialize the child form on the server.
-      // For factboxes, openForm:true is needed -- without it, CanLoadData() returns false
-      // because the form was already opened during control tree parsing. openForm resets
-      // the form state so LoadData() can populate field values.
-      // Verified from decompiled LoadFormInteraction.cs: OpenForm -> LoadData chain.
-      // Role Center hosted CardParts (cuegroups) follow the same pattern: BC won't
-      // populate cue StringValues without openForm:true, since the form was already
-      // opened during root-tree parsing.
-      // Role Center hosted CardParts arrive on the wire as IsSubForm=false /
-      // IsPart=true, which page-context-repo classifies as `factbox` -- the
-      // same bucket used for genuine FactBoxes on Card pages. They aren't
-      // really factboxes but the wire shape doesn't distinguish, so we key
-      // off `pageType === 'RoleCenter'` and treat any non-lines child as a
-      // role-center child (subpage OR factbox).
-      const ctxForKind = this.repo.get(pageContextId);
-      const isRoleCenterChild =
-        ctxForKind?.pageType === 'RoleCenter' &&
-        (section.kind === 'subpage' || section.kind === 'factbox');
-      // openForm:true for every part: LoadFormInteraction opens only a form in State Built
-      // (CanOpenForm) and loads data only for an Opened one (CanLoadData), so it is a no-op
-      // for parts BC already opened. A part on a hidden wizard step arrives Built (live
-      // cronus28, fixture page 50990: lf State=1); with openForm:false LoadForm and the
-      // repeater Refresh both answered a bare InvokeCompleted and the part had no rows.
-      const loadInteraction: LoadFormInteraction = {
-        type: 'LoadForm',
-        formId: childFormId,
-        loadData: true,
-        delayed: false,
-        openForm: true,
-      };
-
-      const loadResult = await this.session.invoke(
-        loadInteraction,
-        (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded' || event.type === 'PropertyChanged',
-      );
-
-      if (isOk(loadResult)) {
-        this.repo.applyToPage(pageContextId, loadResult.value);
-      }
-
-      if (isRoleCenterChild) {
-        // Cue StringValues are computed server-side in response to a Refresh
-        // on the hosted CardPart. The LoadForm above populates form metadata
-        // but leaves cue tiles at their "0" stub. RoleCenterHydrationStrategy
-        // sends the follow-up Refresh (systemAction:30, controlPath:'server:')
-        // to trigger recomputation of bound stackc StringValues.
-        await this.roleCenterHydration.hydrate(pageContextId, childFormId);
-      }
-
-      // Step 2: Refresh the child form's repeater to trigger DataLoaded.
-      // BC sends lines data as DataLoaded on the ROOT formId with the child's controlPath.
-      // LoadForm alone doesn't trigger DataLoaded for subpage repeaters.
-      // Not on a draft record (a card a New opened: root `Bookmark` DraftRecordN): the
-      // Refresh activates the repeater (InvokeActionInteraction.TryActivateControl), and
-      // AutoInsertPattern.HostedForm_ActiveControlChanged then inserts the draft, taking a
-      // number and leaving an empty document behind (#64, live cronus29: Sales Orders New).
-      // A draft header has no lines to load; the browser inserts it on the first validate.
-      const rootBookmark = ctxForKind?.forms.get(ctxForKind.rootFormId)?.root.properties.bookmark;
-      if (section.repeaterControlPath && !rootBookmark?.startsWith('DraftRecord')) {
-        const refreshInteraction: InvokeActionInteraction = {
-          type: 'InvokeAction',
-          formId: childFormId,
-          controlPath: section.repeaterControlPath,
-          systemAction: 30, // SystemAction.Refresh
-        };
-
-        const refreshResult = await this.session.invoke(
-          refreshInteraction,
-          (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
-        );
-
-        if (isOk(refreshResult)) {
-          this.repo.applyToPage(pageContextId, refreshResult.value);
-        }
+      const loaded = await this.loadPart(pageContextId, section);
+      if (isErr(loaded)) {
+        if (!this.session.isAlive) return loaded;
+        this.logger.warn(`Section ${section.sectionId} of ${pageContextId} did not load: ${loaded.error.message}`);
+        this.repo.setNotLoaded(pageContextId, section.sectionId, loaded.error.message);
       }
     }
 
@@ -189,7 +127,7 @@ export class ChildFormHydrationStrategy {
     const finalCtx = this.repo.get(pageContextId);
     if (finalCtx) {
       for (const [sectionId, sec] of finalCtx.sections) {
-        if (sec.kind !== 'factbox') continue;
+        if (sec.kind !== 'factbox' || sec.notLoaded !== undefined) continue;
         const f = finalCtx.forms.get(sec.formId);
         if (!f) continue;
         // A ListPart FactBox has only repeater columns (live cronus28/29: page 370's Notes part).
@@ -198,5 +136,90 @@ export class ChildFormHydrationStrategy {
         }
       }
     }
+    return ok(undefined);
+  }
+
+  /** Load one part's data: LoadForm, then a Refresh for its cues or rows. */
+  async loadPart(pageContextId: string, section: SectionDescriptor): Promise<Result<void, ProtocolError>> {
+    const childFormId = section.formId;
+    // Step 1: LoadForm to initialize the child form on the server.
+    // For factboxes, openForm:true is needed -- without it, CanLoadData() returns false
+    // because the form was already opened during control tree parsing. openForm resets
+    // the form state so LoadData() can populate field values.
+    // Verified from decompiled LoadFormInteraction.cs: OpenForm -> LoadData chain.
+    // Role Center hosted CardParts (cuegroups) follow the same pattern: BC won't
+    // populate cue StringValues without openForm:true, since the form was already
+    // opened during root-tree parsing.
+    // Role Center hosted CardParts arrive on the wire as IsSubForm=false /
+    // IsPart=true, which page-context-repo classifies as `factbox` -- the
+    // same bucket used for genuine FactBoxes on Card pages. They aren't
+    // really factboxes but the wire shape doesn't distinguish, so we key
+    // off `pageType === 'RoleCenter'` and treat any non-lines child as a
+    // role-center child (subpage OR factbox).
+    const ctxForKind = this.repo.get(pageContextId);
+    const isRoleCenterChild =
+      ctxForKind?.pageType === 'RoleCenter' &&
+      (section.kind === 'subpage' || section.kind === 'factbox');
+    // openForm:true for every part: LoadFormInteraction opens only a form in State Built
+    // (CanOpenForm) and loads data only for an Opened one (CanLoadData), so it is a no-op
+    // for parts BC already opened. A part on a hidden wizard step arrives Built (live
+    // cronus28, fixture page 50990: lf State=1); with openForm:false LoadForm and the
+    // repeater Refresh both answered a bare InvokeCompleted and the part had no rows.
+    const loadInteraction: LoadFormInteraction = {
+      type: 'LoadForm',
+      formId: childFormId,
+      loadData: true,
+      delayed: false,
+      openForm: true,
+    };
+
+    const loadResult = await this.session.invoke(
+      loadInteraction,
+      (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded' || event.type === 'PropertyChanged',
+    );
+
+    if (isErr(loadResult)) return loadResult;
+    this.repo.applyToPage(pageContextId, loadResult.value);
+
+    if (isRoleCenterChild) {
+      // Cue StringValues are computed server-side in response to a Refresh
+      // on the hosted CardPart. The LoadForm above populates form metadata
+      // but leaves cue tiles at their "0" stub. RoleCenterHydrationStrategy
+      // sends the follow-up Refresh (systemAction:30, controlPath:'server:')
+      // to trigger recomputation of bound stackc StringValues.
+      const cues = await this.roleCenterHydration.hydrate(pageContextId, childFormId);
+      if (isErr(cues)) return cues;
+    }
+
+    // Step 2: Refresh the child form's repeater to trigger DataLoaded.
+    // BC sends lines data as DataLoaded on the ROOT formId with the child's controlPath.
+    // LoadForm alone doesn't trigger DataLoaded for subpage repeaters.
+    // Not on a draft record (a card a New opened: root `Bookmark` DraftRecordN): the
+    // Refresh activates the repeater (InvokeActionInteraction.TryActivateControl), and
+    // AutoInsertPattern.HostedForm_ActiveControlChanged then inserts the draft, taking a
+    // number and leaving an empty document behind (#64, live cronus29: Sales Orders New).
+    // A draft header has no lines to load; the browser inserts it on the first validate.
+    const rootBookmark = ctxForKind?.forms.get(ctxForKind.rootFormId)?.root.properties.bookmark;
+    if (section.repeaterControlPath && !rootBookmark?.startsWith('DraftRecord')) {
+      const refreshInteraction: InvokeActionInteraction = {
+        type: 'InvokeAction',
+        formId: childFormId,
+        controlPath: section.repeaterControlPath,
+        systemAction: 30, // SystemAction.Refresh
+      };
+
+      const refreshResult = await this.session.invoke(
+        refreshInteraction,
+        (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
+      );
+
+      if (isErr(refreshResult)) {
+        // The LoadForm can have brought the rows already; without any, the list would read as empty.
+        const rows = this.repo.get(pageContextId)?.forms.get(childFormId)?.rows.get(section.repeaterControlPath) ?? [];
+        return this.session.isAlive && rows.length > 0 ? ok(undefined) : err(refreshResult.error);
+      }
+      this.repo.applyToPage(pageContextId, refreshResult.value);
+    }
+    return ok(undefined);
   }
 }

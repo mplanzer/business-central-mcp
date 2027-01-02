@@ -94,6 +94,16 @@ describe('GetOperationOperation', () => {
     return repo;
   }
 
+  it('gives no evidence when the section to read back did not load', async () => {
+    await record('nl', 'unknown', false);
+    const now = listRepo([['BM2', '20000', 'New']]);
+    now.setNotLoaded(PC, 'header', 'BC said no');
+    const r = await opWith(now).op.execute({ operationId: 'nl' });
+    if (!r.ok) throw r.error;
+    expect(r.value.readBackError).toMatchObject({ code: 'SECTION_NOT_LOADED', message: expect.stringContaining('BC said no') });
+    expect(r.value).not.toHaveProperty('evidenceHash');
+  });
+
   it('reads the primary key back by table field number, whatever its caption is now', async () => {
     const target = createTargetDescriber(keyedRepo('101009'), () => 'CRONUS')({ pageContextId: CARD, fields: { 'Address 2': 'X' } });
     expect(target.keyFields).toEqual([{ fieldNo: 1, caption: '', value: '1', source: 'bookmark' }, { fieldNo: 3, caption: 'No.', value: '101009' }]);

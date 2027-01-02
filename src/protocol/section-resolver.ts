@@ -17,6 +17,11 @@ export interface SectionDescriptor {
   readonly formId: string;
   readonly repeaterControlPath?: string;
   readonly valid: boolean;
+  /**
+   * BC failed to load this part, with its error: what the form holds are the placeholders of its
+   * control tree (empty fields, cues at 0, no rows), not data. Reading the section loads it again.
+   */
+  readonly notLoaded?: string;
 }
 
 export interface ResolvedSection {

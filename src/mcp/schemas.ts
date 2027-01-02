@@ -365,6 +365,7 @@ const Section = z.strictObject({
     calls: z.array(z.strictObject({ method: z.string(), args: z.array(z.unknown()) })),
     events: z.array(z.strictObject({ name: z.string(), startup: z.literal(true).optional() })).optional(),
   })).optional(),
+  notLoaded: z.string().optional(),
 });
 const FieldMessage = z.strictObject({
   field: z.string().optional(),

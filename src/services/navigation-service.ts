@@ -1,5 +1,5 @@
 import { v4 as uuid } from 'uuid';
-import { ok, err, isErr, isOk, type Result } from '../core/result.js';
+import { ok, err, isErr, type Result } from '../core/result.js';
 import { ActionNotFoundError, InputValidationError, ProtocolError, InvalidBookmarkError, PageContextNotFoundError, SectionNotFoundError, type BCError } from '../core/errors.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
@@ -185,7 +185,10 @@ export class NavigationService {
         (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',
       );
 
-      if (isOk(loadResult)) {
+      if (isErr(loadResult)) {
+        if (!this.session.isAlive) return loadResult;
+        this.repo.setNotLoaded(targetPageContextId, 'header', loadResult.error.message);
+      } else {
         this.repo.applyToPage(targetPageContextId, loadResult.value);
         events.push(...loadResult.value);
       }
@@ -195,7 +198,10 @@ export class NavigationService {
     // the drill-down FormCreated's control tree, so a drilled-into document card
     // exposes its 'lines' section just like a page opened directly via
     // bc_open_page. Without this, drill-down targets had a 'header' section only.
-    if (!awaitsAnswer(events)) await this.childFormHydration.hydrate(targetPageContextId, openEvents);
+    if (!awaitsAnswer(events)) {
+      const loaded = await this.childFormHydration.hydrate(targetPageContextId, openEvents);
+      if (isErr(loaded)) return loaded;
+    }
 
     const targetCtx = this.repo.get(targetPageContextId);
     if (!targetCtx) return err(new ProtocolError('Failed to create target page context'));

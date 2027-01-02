@@ -371,6 +371,17 @@ export class PageContextRepository {
     this.store.set(pageContextId, { ...page, sections });
   }
 
+  /** Record that BC failed to load a section's form, or (without `reason`) that it is loaded now. */
+  setNotLoaded(pageContextId: string, sectionId: string, reason?: string): void {
+    const page = this.store.get(pageContextId);
+    const old = page?.sections.get(sectionId);
+    if (!page || !old || old.notLoaded === reason) return;
+    const { notLoaded: _was, ...rest } = old;
+    const sections = new Map(page.sections);
+    sections.set(sectionId, reason === undefined ? rest : { ...rest, notLoaded: reason });
+    this.store.set(pageContextId, { ...page, sections });
+  }
+
   private markFormClosed(pcId: string, formId: string): boolean {
     const page = this.store.get(pcId);
     if (!page) return false;

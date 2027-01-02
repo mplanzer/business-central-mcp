@@ -659,7 +659,17 @@ export class ActionService {
       // Discover + load the opened page's child forms (lines subpage, FactBoxes)
       // so an action-opened document (e.g. a drilled ledger/document) exposes its
       // 'lines' section, matching bc_open_page. Without this it had 'header' only.
-      await this.childFormHydration.hydrate(newPcId, events);
+      const loaded = await this.childFormHydration.hydrate(newPcId, events);
+      if (isErr(loaded)) {
+        // The action ran: BC answered it, and only then the session ended. An error would say that
+        // nothing is known, so the result stays and the page, gone with the session, is left out.
+        this.repo.remove(newPcId);
+        events = [...events, {
+          type: 'MessageToShow', formId: '', messageType: 'Warning', actions: [], defaultAction: '',
+          text: `The action ran, but the connection to BC was lost while the page it opened was loading (${loaded.error.message}). The next call starts a new session; open pages again with bc_open_page.`,
+        }];
+        break;
+      }
     }
 
     // Check for dialog

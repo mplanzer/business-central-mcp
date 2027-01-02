@@ -352,7 +352,7 @@ export async function registerDialogs(
   repo: PageContextRepository,
   ownerPageContextId: string,
   events: BCEvent[],
-  childForms?: { hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<void> },
+  childForms?: { hydrate(pageContextId: string, openEvents: BCEvent[]): Promise<unknown> },
 ): Promise<OpenedDialog[]> {
   const out: OpenedDialog[] = [];
   for (const d of detectDialogs(events)) {

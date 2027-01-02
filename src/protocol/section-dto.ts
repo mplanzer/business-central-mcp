@@ -196,6 +196,8 @@ export interface Section {
   readonly cues?: readonly SectionCue[];
   /** The section's control add-ins. */
   readonly addIns?: readonly SectionAddIn[];
+  /** BC failed to load this part, with its error. Nothing else is listed then: reading the section tries again. */
+  readonly notLoaded?: string;
 }
 
 /** Readable field types for the wire control aliases (decompiled Client*Control TypeAlias attributes). */
@@ -277,12 +279,16 @@ export function buildSection(ctx: PageContext, sectionId: string, keyBy?: KeyBy)
     actions?: SectionAction[];
     cues?: SectionCue[];
     addIns?: SectionAddIn[];
+    notLoaded?: string;
   } = {
     sectionId: sectionIdFor(ctx, section.sectionId, keyBy),
     kind: section.kind,
     // The header is the page itself: its descriptor caption is the placeholder "Header".
     caption: isHeader ? (ctx.caption || section.caption) : section.caption,
   };
+
+  // Its fields, cues and rows would read as empty or 0.
+  if (section.notLoaded !== undefined) return { ...out, notLoaded: section.notLoaded } as Section;
 
   if (repeater) {
     // TODO(tier-2/T25): replace mapRowCellKeys adapter with direct tree-node reads

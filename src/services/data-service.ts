@@ -14,6 +14,7 @@ import { SystemAction } from '../protocol/types.js';
 import { currentRowCellPath, isLogicalFormNode, type FieldNode, type FormNode, type NodeProperties, type RepeaterNode, type RepeaterColumnNode } from '../protocol/form-node.js';
 import { fieldNodeToControlField } from '../protocol/mcp-adapters.js';
 import { mapRowCellKeys, toRepeaterColumn, visibleRows, isEmptyDraftRow } from '../protocol/row-mapping.js';
+import { ChildFormHydrationStrategy } from './strategies/child-form-hydration.js';
 import { classifyWrite, echoedValue, isSuccessfulWrite, type HeldValue, type WriteStatus } from '../protocol/write-outcome.js';
 
 export interface FieldWriteResult {
@@ -373,12 +374,15 @@ function currentRowValues(events: readonly BCEvent[], formId: string, rootFormId
 export class DataService {
   /** Per list form, the rows (bookmarks) with a cell that holds a value BC rejected, and BC's texts about it. */
   private readonly rowsWithErrors = new Map<string, Map<string, ReadonlySet<string>>>();
+  private readonly partLoader: ChildFormHydrationStrategy;
 
   constructor(
     private readonly session: BCSession,
     private readonly repo: PageContextRepository,
     private readonly logger: Logger,
-  ) {}
+  ) {
+    this.partLoader = new ChildFormHydrationStrategy(session, repo, logger);
+  }
 
   readRows(pageContextId: string, sectionId?: string, keyBy?: KeyBy): Result<RepeaterRow[], ProtocolError> {
     const ctx = this.repo.get(pageContextId);
@@ -420,7 +424,15 @@ export class DataService {
     if (!ctx) return err(new PageContextNotFoundError(pageContextId));
     const resolved = resolveSection(ctx, sectionId);
     // An unknown or closed section: the read itself says so.
-    if ('error' in resolved || resolved.form.formId === ctx.rootFormId) return ok(undefined);
+    if ('error' in resolved) return ok(undefined);
+    // It did not load with its page: load it now, or say why there is nothing to read.
+    if (resolved.section.notLoaded !== undefined) {
+      const loaded = await this.partLoader.loadPart(pageContextId, resolved.section);
+      if (isErr(loaded)) return err(new ProtocolError(`Section '${resolved.section.sectionId}' could not be loaded, so its content is unknown: ${loaded.error.message}`, undefined, loaded.error.code));
+      this.repo.setNotLoaded(pageContextId, resolved.section.sectionId);
+      return ok(undefined);
+    }
+    if (resolved.form.formId === ctx.rootFormId) return ok(undefined);
 
     const interaction: LoadFormInteraction = { type: 'LoadForm', formId: resolved.form.formId, loadData: false, delayed: false, openForm: false };
     const result = await this.session.invoke(interaction, (event) => event.type === 'InvokeCompleted');

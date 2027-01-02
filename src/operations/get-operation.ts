@@ -114,6 +114,10 @@ export class GetOperationOperation {
       if (!section) {
         return ok({ entry, readBackError: { code: 'SECTION_NOT_FOUND', message: `Section '${sectionId}' is not on page ${pageId}.` } });
       }
+      const notLoaded = [section.sectionId === 'header' ? [...ctx.sections.values()].find(s => s.kind === 'lines') : undefined, ctx.sections.get(id)].find(s => s?.notLoaded !== undefined);
+      if (notLoaded) {
+        return ok({ entry, readBackError: { code: 'SECTION_NOT_LOADED', message: `Section '${notLoaded.sectionId}' of page ${pageId} could not be read: ${notLoaded.notLoaded}. Call bc_get_operation again.` } });
+      }
       const readBack: ReadBack = { ...(company ? { company } : {}), pageId, bookmark, sectionId };
       if (targetRow) {
         const row = section.rows?.find(r => r.bookmark === targetRow.bookmark);
