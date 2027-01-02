@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Filters on a list that opened as a dialog (a lookup page behind a field's `...` button, a template
+  list) now filter it. BC took the filter and left every row in place, and `bc_read_data` listed the
+  filter as active. When BC does not filter such a list, the call now fails.
+
 ## [3.7.1] - 2026-12-25
 
 ### Security

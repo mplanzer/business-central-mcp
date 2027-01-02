@@ -395,3 +395,89 @@ describe('FilterService.clearFilters with a filter control (#57)', () => {
     expect(filters.hasFilters('pc:list')).toBe(false);
   });
 });
+
+// Live BC Online 29.2 (lists opened by a lookup or AssistEdit, 3 of 3): a list that is a dialog takes
+// the filter line without running it, so every row stays. Execute with UserFilter on the form filters.
+describe('FilterService.applyFilters on a list that opened as a dialog', () => {
+  const COLUMNS = [
+    { Id: "112_Sales Invoice Header.3", Caption: 'No.', source: { field: 'No.' } },
+    { Id: "112_Sales Invoice Header.79", Caption: 'Navn', source: { field: "Sell-to Cust's Name" } },
+  ];
+  function setup(opts: { isModal?: boolean; columns?: unknown[]; hasFilters?: boolean } = {}) {
+    const repo = new PageContextRepository();
+    repo.create('pc:list', 'L1', { isModal: opts.isModal ?? true });
+    repo.applyToPage('pc:list', [{
+      type: 'FormCreated', formId: 'L1', isReload: false,
+      controlTree: {
+        t: 'lf', ServerId: 'L1', PageType: 1, Caption: 'Invoices', ...(opts.hasFilters ? { HasFiltersApplied: true } : {}),
+        Children: [
+          { t: 'filc', FilterColumns: opts.columns ?? COLUMNS, Children: [] },
+          { t: 'rc', Columns: COLUMNS.map((c, i) => ({ t: 'rcc', Caption: c.Caption, ColumnBinder: { Name: `c${i}` }, ColumnBinderPath: c.Id })) },
+        ],
+      },
+    } as BCEvent]);
+    const session = makeSession();
+    return { session, service: new FilterService(session as any, repo, createNullLogger()) };
+  }
+  const line = (value: string): BCEvent => ({
+    type: 'ControlInserted', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[0]', index: 0,
+    control: { t: 'flc', Children: [{ t: 'sec' }, { t: 'fvc', StringValue: value }] },
+  });
+  const filtered = (column: number): BCEvent[] => [
+    { type: 'DataLoaded', formId: 'L1', refFormId: 'L1', controlPath: 'server:c[1]', currentRowOnly: false, rows: [] } as unknown as BCEvent,
+    { type: 'PropertyChanged', formId: 'L1', refFormId: 'L1', controlPath: `server:c[1]/co[${column}]`, changes: { IsFiltered: true } },
+  ];
+  const executes = (session: ReturnType<typeof makeSession>) =>
+    session.invoke.mock.calls.map(c => c[0] as any).filter(i => i.filterOperation === FilterOperation.Execute);
+
+  it('runs the filter on the form, by AL names, keeping the filters of earlier calls', async () => {
+    const { session, service } = setup();
+    session.invoke.mockResolvedValueOnce(ok([line('103')])).mockResolvedValueOnce(ok(filtered(0)))
+      .mockResolvedValueOnce(ok([line("O'Neil")])).mockResolvedValueOnce(ok(filtered(1)));
+    expect((await service.applyFilters('pc:list', [{ column: 'No.', value: '103' }])).ok).toBe(true);
+    expect((await service.applyFilters('pc:list', [{ column: 'Navn', value: "O'Neil" }])).ok).toBe(true);
+    expect(executes(session)).toMatchObject([
+      { formId: 'L1', controlPath: 'server:', userFilter: "'Sales Invoice Header'.'No.' IS '103'" },
+      { formId: 'L1', controlPath: 'server:', userFilter: "'Sales Invoice Header'.'No.' IS '103' AND 'Sales Invoice Header'.'Sell-to Cust''s Name' IS 'O''Neil'" },
+    ]);
+  });
+
+  it('replaces the filter of the same column', async () => {
+    const { session, service } = setup();
+    session.invoke.mockResolvedValueOnce(ok([line('103')])).mockResolvedValueOnce(ok(filtered(0)))
+      .mockResolvedValueOnce(ok([line('104')])).mockResolvedValueOnce(ok(filtered(0)));
+    await service.applyFilters('pc:list', [{ column: 'No.', value: '103' }]);
+    expect((await service.applyFilters('pc:list', [{ column: 'No.', value: '104' }])).ok).toBe(true);
+    expect(executes(session)[1].userFilter).toBe("'Sales Invoice Header'.'No.' IS '104'");
+  });
+
+  it('fails, and lists no filter, when BC refuses it or still does not filter', async () => {
+    for (const answer of [ok([] as BCEvent[]), err(new ProtocolError('FormActivatorException'))]) {
+      const { session, service } = setup();
+      session.invoke.mockResolvedValueOnce(ok([line('103')])).mockResolvedValueOnce(answer);
+      const result = await service.applyFilters('pc:list', [{ column: 'No.', value: '103' }]);
+      expect(result.ok).toBe(false);
+      expect(service.activeFilters('pc:list')).toEqual([]);
+    }
+  });
+
+  it('refuses rather than drop a filter the dialog opened with, or guess a field name', async () => {
+    for (const opts of [{ hasFilters: true }, { columns: [{ Id: COLUMNS[0]!.Id, Caption: 'No.' }] }]) {
+      const { session, service } = setup(opts);
+      session.invoke.mockResolvedValueOnce(ok([line('103')]));
+      expect((await service.applyFilters('pc:list', [{ column: 'No.', value: '103' }])).ok).toBe(false);
+      expect(executes(session)).toEqual([]);
+    }
+  });
+
+  it('sends nothing more when the filter line did filter, or the list is an ordinary page', async () => {
+    const dialog = setup();
+    dialog.session.invoke.mockResolvedValueOnce(ok([line('103'), ...filtered(0)]));
+    expect((await dialog.service.applyFilters('pc:list', [{ column: 'No.', value: '103' }])).ok).toBe(true);
+    expect(dialog.session.invoke).toHaveBeenCalledTimes(1);
+    const page = setup({ isModal: false });
+    page.session.invoke.mockResolvedValueOnce(ok([line('103')]));
+    expect((await page.service.applyFilters('pc:list', [{ column: 'No.', value: '103' }])).ok).toBe(true);
+    expect(page.session.invoke).toHaveBeenCalledTimes(1);
+  });
+});

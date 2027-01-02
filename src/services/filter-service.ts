@@ -9,7 +9,8 @@ import type { BCEvent, ControlInsertedEvent, FilterInteraction } from '../protoc
 import { FilterOperation } from '../protocol/types.js';
 import { resolveSection } from '../protocol/section-resolver.js';
 import { filterControlPath, pickColumn, controlName, type KeyBy } from '../protocol/form-views.js';
-import type { RepeaterColumnNode } from '../protocol/form-node.js';
+import type { FilterNode, FormNode, RepeaterColumnNode } from '../protocol/form-node.js';
+import { walkTree } from '../protocol/form-tree-walk.js';
 import { extractValidationErrors } from '../protocol/mutation-result.js';
 import type { Logger } from '../core/logger.js';
 
@@ -23,6 +24,8 @@ interface ActiveFilter {
   controlPath: string;
   value: string;
   names: { caption: string; designName: string };
+  /** The same filter in BC's view syntax; undefined when its names are not known. */
+  term: string | undefined;
 }
 
 const ownForm = (e: { formId: string; refFormId?: string }) => e.refFormId ?? e.formId;
@@ -142,6 +145,22 @@ const refilled = (events: readonly BCEvent[], repeaterPath: string, formId: stri
 const reportsFilter = (events: readonly BCEvent[], columnPath: string, formId: string) =>
   events.some(e => e.type === 'PropertyChanged' && ownForm(e) === formId
     && ((e.controlPath === columnPath && e.changes['IsFiltered'] === true) || (e.controlPath === 'server:' && !!e.changes['UserFilter'])));
+
+/**
+ * A filter in the view syntax `UserFilter` takes: `'<table>'.'<field>' IS '<value>'`, by AL names
+ * (captions are refused), a quote doubled. Undefined when the filter control does not name the
+ * column's field. `id` is `<table id>_<table name>.<field no>`.
+ */
+function viewTerm(root: FormNode, id: string, value: string): string | undefined {
+  for (const n of walkTree(root)) {
+    if (n.type !== 'filc') continue;
+    const field = (n as FilterNode).filterColumns?.find(c => c.id === id)?.field;
+    const table = /^\d+_(.+?)(?:\.\d+)+$/.exec(id)?.[1];
+    if (field && table) return `${quoted(table)}.${quoted(field)} IS ${quoted(value)}`;
+  }
+  return undefined;
+}
+const quoted = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const activeKey = (pageContextId: string, sectionId?: string) => `${pageContextId}|${sectionId ?? 'header'}`;
 
@@ -305,6 +324,38 @@ export class FilterService {
           return err(new ProtocolError(`BC did not take the filter value '${filter.value}' for '${filter.column}': the filter line stayed empty, so the rows are unfiltered.`));
         }
       }
+      const key = activeKey(pageContextId, sectionId);
+      const mine = this.active.get(key) ?? [];
+      const others = mine.filter(f => f.controlPath !== column.controlPath);
+      const inherited = mine.length === 0 && currentResolved.form.root.properties.hasFiltersApplied === true;
+      const term = viewTerm(currentResolved.form.root, columnBinderPath, filter.value);
+      // In a list that opened as a dialog BC takes the filter line and does not run it: no refill, no
+      // IsFiltered, every row stays (live BC Online 29.2: page 142 from Copy Document, ZIP Codes,
+      // "Select a template for a new customer"; cause in BC unknown). Execute with the filter as the
+      // form's UserFilter does run it. That replaces the whole UserFilter, so it carries the other
+      // filters too. Not where BC reported something against the value: then it did judge it.
+      const formId = currentResolved.form.formId;
+      const ran = (events: readonly BCEvent[]) => refilled(events, currentResolved.repeater!.controlPath, formId);
+      // An unchanged line proves nothing there either, unless its filter was applied before: a call
+      // that failed below leaves the value in the line.
+      const pending = line.kind !== 'unchanged' || (others.length === mine.length && !inherited);
+      if (currentCtx.isModal && pending && !awaitsAnswer(own) && !ran(own) && !filterRefusal(own, fpath, formId)) {
+        const terms = [...others.map(f => f.term), term];
+        if (inherited || terms.includes(undefined)) {
+          return err(notApplied(filter, inherited ? 'this list is a dialog that opened with a filter of its own' : 'this list is a dialog, and BC does not name the column in a way a filter can use there'));
+        }
+        const executed = await this.session.invoke(
+          { type: 'Filter', formId, controlPath: 'server:', filterOperation: FilterOperation.Execute, userFilter: terms.join(' AND ') },
+          (event) => event.type === 'InvokeCompleted' || event.type === 'DataLoaded',
+        );
+        if (isErr(executed)) return err(notApplied(filter, `this list is a dialog, and BC refused the filter there (${executed.error.message})`));
+        this.repo.applyToPage(pageContextId, executed.value);
+        answers.push(...executed.value);
+        const executeError = raisedError(executed.value);
+        if (executeError) return err(executeError);
+        own.push(...executed.value);
+        if (!ran(own) || !reportsFilter(own, column.controlPath, formId)) return err(notApplied(filter, 'BC did not filter this list, which is a dialog'));
+      }
       if (mustNarrow && line.kind !== 'unchanged' && !refilled(own, currentResolved.repeater.controlPath, currentResolved.form.formId)) {
         return err(notApplied(filter, 'BC did not reload the list'));
       }
@@ -313,9 +364,8 @@ export class FilterService {
       }
       // A column has one filter line: a filter on a filtered column replaces its value, whichever
       // name space named it (the column's controlPath is the identity).
-      const key = activeKey(pageContextId, sectionId);
-      const others = (this.active.get(key) ?? []).filter(f => f.controlPath !== column.controlPath);
       this.active.set(key, [...others, {
+        term,
         controlPath: column.controlPath,
         value: filter.value,
         names: { caption: keyBy === 'designName' ? controlName(column.properties) : filter.column, designName: controlName(column.properties, 'designName') },

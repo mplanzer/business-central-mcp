@@ -261,8 +261,9 @@ export interface FilterNode extends NodeBase<'filc'> {
    * for a table field (decompiled `FilterLogicalControlSerializer` writes `ColumnBinder.Path`;
    * `NavBindingManager.MakeBindingManagerName` builds the prefix, dots stripped from the name).
    * Lists every filterable table field, controls or not (`NavFilterLogicalControl.GetFilterableColumnDescriptions`).
+   * `field` is the AL field name (wire `source.field`).
    */
-  readonly filterColumns?: ReadonlyArray<{ readonly id: string; readonly caption: string }>;
+  readonly filterColumns?: ReadonlyArray<{ readonly id: string; readonly caption: string; readonly field?: string }>;
 }
 
 /**
