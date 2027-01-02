@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, isErr, type Result } from '../core/result.js';
-import { ProtocolError, TimeoutError, ModalReconcileError, type BCError } from '../core/errors.js';
+import { ProtocolError, TimeoutError, ModalReconcileError, DialogStillOpenError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
 import type { BCWebSocket } from '../connection/bc-websocket.js';
 import { SystemAction, type BCEvent, type BCInteraction, type EventPredicate, type PropertyChangedEvent, type ValidationResultItem } from '../protocol/types.js';
@@ -36,6 +36,7 @@ const RPC_GRACE_MS = 5000;
 // CreateMessageDialogCore). NavRequestPage closes with CancelClose and turns a
 // null result into Cancel (NavRequestPage.OnFormClosing).
 const SAFE_RECONCILE_HINTS: ReadonlySet<string> = new Set(['ConfirmDialog', 'InfoDialog', 'ErrorDialog', 'RequestPage']);
+const closesAsRefusal = (hint: string | undefined): boolean => hint !== undefined && SAFE_RECONCILE_HINTS.has(hint);
 
 /**
  * A form's own validation state: BC observes the form's validation holder like
@@ -544,7 +545,14 @@ export class BCSession {
           beforeReply = pushes.beforeReply;
           if (isErr(retryRpc)) {
             const retryMsg = retryRpc.error.message;
-            // Only a session-fatal error or the same violation again means reconcile did not
+            // A page the reconcile leaves open on purpose still blocks: BC refused the request and
+            // carries on, so the caller closes that page and keeps the others.
+            const blocking = this.modalStack.peek();
+            if (blocking !== undefined && !isFatalRpcError(retryMsg) && retryMsg.includes('LogicalModalityViolationException')
+              && !closesAsRefusal(this.modalStack.mappingHintOf(blocking))) {
+              return err(new DialogStillOpenError(blocking, this.modalStack.captionOf(blocking)));
+            }
+            // Otherwise only a session-fatal error or the same violation again means reconcile did not
             // work. Anything else is BC's ordinary answer to the retried interaction (live
             // cronus29: OpenForm of a missing page answers NavPageBuildErrorException), and
             // the session is fine: killing it would drop every open page context.
@@ -624,7 +632,7 @@ export class BCSession {
         this._openFormIds.add(event.formId);
         const tree = event.controlTree as Record<string, unknown> | undefined;
         const hint = tree?.['MappingHint'] ?? tree?.['mappingHint'];
-        this.modalStack.push(event.formId, typeof hint === 'string' ? hint : undefined);
+        this.modalStack.push(event.formId, typeof hint === 'string' ? hint : undefined, typeof tree?.['Caption'] === 'string' ? tree['Caption'] : undefined);
       }
       if (event.type === 'PropertyChanged') {
         const hasErrors = formHasErrors(event);
@@ -710,8 +718,8 @@ export class BCSession {
    * NavigatePage, a lookup, a StrMenu) the reconcile stops and the caller retries:
    * BC accepts the retry when that modal is on the target form's owner chain
    * (`LogicalModalityVerifier.IsUnderModalForm`), e.g. a wizard behind the error
-   * dialog of its own failed Next; otherwise the retry violates again, the caller
-   * resets the session and BC rolls the pending work back. Closing one would resume the suspended
+   * dialog of its own failed Next; otherwise the retry violates again and the call fails with
+   * DIALOG_STILL_OPEN, the session kept. Closing one would resume the suspended
    * AL with an accept-style result: `NavFormCloseHandler.ExecuteCloseCore` sets
    * `DialogResult ??= FindExitActionFormResult(form)`, which is OK with no
    * action bar or a single OK exit action (LookupOK on a lookup), even for
@@ -739,8 +747,8 @@ export class BCSession {
       // Never close it (that could accept it). Stop here: if the retried interaction
       // targets this form or a form it owns, BC allows it now (live cronus29: a wizard
       // opened directly, behind the error dialog of a failed Next); otherwise the retry
-      // violates modality again and the caller resets the session.
-      if (!hint || !SAFE_RECONCILE_HINTS.has(hint)) {
+      // violates modality again and the call fails with DIALOG_STILL_OPEN.
+      if (!closesAsRefusal(hint)) {
         this.logger.warn(`reconcileModalStack: stopping at formId=${top} (MappingHint=${hint ?? 'none'}), not a dialog whose close is a refusal`);
         return ok(undefined);
       }

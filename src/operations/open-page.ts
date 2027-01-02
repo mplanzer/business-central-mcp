@@ -83,6 +83,8 @@ export class OpenPageOperation {
     if (!isOk(result)) return result;
 
     const ctx = result.value;
+    // BC asks before it opens the page: there is only the question, no page content.
+    if (ctx.dialogsOpened.some(d => d.pageContextId === ctx.pageContextId)) return ok(this.withheld(ctx, input.pageId, ctx));
     if (ctx.pageType === 'CardPart') {
       const rootForm = ctx.forms.get(ctx.rootFormId);
       const captionedFields = rootForm
@@ -187,7 +189,7 @@ export class OpenPageOperation {
     });
   }
 
-  /** The page without any rows or fields, when a dialog has to be answered before it can be narrowed. */
+  /** The page without any rows or fields, when a dialog has to be answered before it opens or can be narrowed. */
   private withheld(ctx: PageContext, pageId: string, { dialogsOpened, messages }: Answers): OpenPageOutput {
     return {
       pageContextId: ctx.pageContextId,

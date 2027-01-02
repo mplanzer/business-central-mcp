@@ -9,16 +9,16 @@
 // reconciliation whether closing it is safe (see `BCSession.reconcileModalStack`).
 
 export class ModalStack {
-  private readonly entries: Array<{ formId: string; mappingHint?: string }> = [];
+  private readonly entries: Array<{ formId: string; mappingHint?: string; caption?: string }> = [];
 
   get size(): number {
     return this.entries.length;
   }
 
-  push(formId: string, mappingHint?: string): void {
+  push(formId: string, mappingHint?: string, caption?: string): void {
     if (!formId) return;
     if (this.entries.some(e => e.formId === formId)) return; // dedupe -- DialogOpened may fire twice in some envs
-    this.entries.push({ formId, mappingHint });
+    this.entries.push({ formId, mappingHint, caption });
   }
 
   pop(): string | undefined {
@@ -31,6 +31,10 @@ export class ModalStack {
 
   mappingHintOf(formId: string): string | undefined {
     return this.entries.find(e => e.formId === formId)?.mappingHint;
+  }
+
+  captionOf(formId: string): string | undefined {
+    return this.entries.find(e => e.formId === formId)?.caption;
   }
 
   remove(formId: string): void {

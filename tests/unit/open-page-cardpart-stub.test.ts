@@ -30,7 +30,7 @@ function makeFakeCtx(pageType: string, treeChildren: unknown[]) {
 describe('OpenPageOperation CardPart-stub detection', () => {
   it('returns CardPartStubError when pageType is CardPart and root has no captioned fields', async () => {
     const stubCtx = makeFakeCtx('CardPart', []);
-    const fakePageService: any = { openPage: async () => ok(stubCtx) };
+    const fakePageService: any = { openPage: async () => ok({ ...stubCtx, dialogsOpened: [] }) };
     const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '6175308' });
@@ -44,7 +44,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
 
   it('returns success for a non-CardPart page even if root has no fields', async () => {
     const ctx = makeFakeCtx('Card', []);
-    const fakePageService: any = { openPage: async () => ok(ctx) };
+    const fakePageService: any = { openPage: async () => ok({ ...ctx, dialogsOpened: [] }) };
     const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '21' });
@@ -60,7 +60,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
         Children: [{ t: 'stackc', Caption: 'Cue1', StringValue: '5' }],
       }],
     }]);
-    const fakePageService: any = { openPage: async () => ok(ctx) };
+    const fakePageService: any = { openPage: async () => ok({ ...ctx, dialogsOpened: [] }) };
     const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '1310' });
@@ -69,7 +69,7 @@ describe('OpenPageOperation CardPart-stub detection', () => {
 
   it('CardPartStubError context includes pageId and hostHint', async () => {
     const stubCtx = makeFakeCtx('CardPart', []);
-    const fakePageService: any = { openPage: async () => ok(stubCtx) };
+    const fakePageService: any = { openPage: async () => ok({ ...stubCtx, dialogsOpened: [] }) };
     const op = makeOpenPage({} as never, new PageContextRepository(), fakePageService);
 
     const result = await op.execute({ pageId: '99999' });

@@ -130,6 +130,19 @@ export class ModalReconcileError extends ProtocolError {
     super(message, context, 'MODAL_RECONCILE_ERROR');
   }
 }
+/**
+ * A page that waits for an answer (a wizard, a page AL opened with RunModal) is open, and BC takes
+ * requests for other pages only once it is closed. The session and its pages stay: BC refuses the
+ * request before doing anything and carries on (live BC Online 29.2, wizard 1818).
+ */
+export class DialogStillOpenError extends ProtocolError {
+  constructor(public readonly blockingFormId: string, public readonly blockingCaption: string | undefined) {
+    super(
+      `BC did not run this request: ${blockingCaption ? `'${blockingCaption}'` : 'a dialog page'} (form ${blockingFormId}) is still open and has to be closed first. If a question or message was open on top of it, that was closed without a yes.`,
+      undefined, 'DIALOG_STILL_OPEN',
+    );
+  }
+}
 export class InputValidationError extends BCError {
   public readonly fieldErrors: Array<{ path: string; message: string }>;
   constructor(fieldErrors: Array<{ path: string; message: string }>) {
@@ -499,6 +512,7 @@ const ERROR_HINTS: Record<string, string> = {
   ACTION_DISABLED: 'BC has disabled this action: the page holds a rejected value (fix the field or discard it), or the action does not apply to this record or row. The same call will be refused again; change that first (bc_read_data shows the page), then call it once more.',
   DIALOG_NOT_ON_TOP: 'Answer the dialog named in topDialogFormId first (bc_respond_dialog with its formId), then retry this one.',
   DIALOG_NOT_OPEN: 'Do not retry. Use the formId of an open dialog from the dialogsOpened of your last call; if there was none, carry on, and read the page to see what the earlier answer did.',
+  DIALOG_STILL_OPEN: 'Finish or close the page named in blockingCaption: bc_close_page with its pageContextId (then answer the question it may ask), or bc_respond_dialog with blockingFormId as dialogFormId. Then retry this call; your other pages are still open.',
   SECTION_NOT_FOUND: 'Use one of availableSections.',
   TAB_NOT_FOUND: 'Use one of availableTabs, or omit tab to read all fields.',
   PAGE_NOT_FOUND: 'Check the page ID, or find the page with bc_search_pages.',

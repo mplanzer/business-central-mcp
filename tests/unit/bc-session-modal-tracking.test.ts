@@ -4,6 +4,8 @@ import { SystemAction, type BCEvent } from '../../src/protocol/types.js';
 import { BCSession } from '../../src/session/bc-session.js';
 import { ok } from '../../src/core/result.js';
 import { PageContextRepository } from '../../src/protocol/page-context-repo.js';
+import { toBcErrorBody } from '../../src/mcp/error-envelope.js';
+import type { BCError } from '../../src/core/errors.js';
 
 class TrackingProbe extends (BCSession as any) {
   constructor() {
@@ -428,6 +430,28 @@ describe('BCSession invoke with auto-recovery', () => {
       expect(result.error.name).toBe('ModalReconcileError');
     }
     expect((s as any).dead).toBe(true);
+  });
+
+  // Live BC Online 29.2: wizard 1818 closed, its "exit?" question unanswered, then another page opened.
+  it('names a wizard that stays open and keeps the session', async () => {
+    const s = new ReconcileProbe();
+    s.feed([
+      { type: 'DialogOpened', formId: 'W1', controlTree: { MappingHint: 'NAVIGATEPAGE', Caption: 'Company Setup' } },
+      { type: 'DialogOpened', formId: 'M1', controlTree: CONFIRM },
+    ]);
+    const violation = { ok: false, error: { message: 'LogicalModalityViolationException: There is a dialog open' } };
+    (s as any).ws.sendRpc = vi.fn(async () => {
+      const sent = s.sentInteractions.at(-1);
+      if (sent.type !== 'CloseForm') return violation;
+      s.feed([closed(sent.formId)]);
+      return { ok: true, value: [] };
+    });
+    const result = await s.invoke({ type: 'OpenForm', query: 'page=1217&tenant=default' } as any, () => true);
+    expect(result).toMatchObject({ ok: false, error: { code: 'DIALOG_STILL_OPEN', blockingFormId: 'W1', blockingCaption: 'Company Setup' } });
+    expect(toBcErrorBody('bc_open_page', (result as { error: BCError }).error).error.details).toMatchObject({ blockingFormId: 'W1', blockingCaption: 'Company Setup' });
+    expect(s.sentInteractions.map(i => i.type)).toEqual(['OpenForm', 'CloseForm', 'OpenForm']);
+    expect(s.stack()).toEqual(['W1']);
+    expect((s as any).dead).toBe(false);
   });
 
   // Live cronus29 2026-11-24: OpenForm page 999999 behind a stale discard confirm -> reconcile

@@ -2,7 +2,7 @@ import { v4 as uuid } from 'uuid';
 import { ok, err, isOk, isErr, type Result } from '../core/result.js';
 import { InputValidationError, ProtocolError, PageNotFoundError, RecordNotFoundError, PageContextNotFoundError, type BCError } from '../core/errors.js';
 import { raisedError } from '../protocol/error-classifier.js';
-import { awaitsAnswer, collectAnswers, collectMessages, type Answers } from '../protocol/mutation-result.js';
+import { awaitsAnswer, collectAnswers, collectMessages, describeDialog, type Answers } from '../protocol/mutation-result.js';
 import { sameRecord } from '../protocol/record-bookmark.js';
 import type { BCSession } from '../session/bc-session.js';
 import type { PageContextRepository } from '../protocol/page-context-repo.js';
@@ -102,11 +102,23 @@ export class PageService {
       else this.logger.warn(`Page ${pageId}: closing its error dialog failed: ${closed.error.message}`);
       return err(openError);
     }
+
+    // A question instead of the page (live BC Online 29.2, page 5768: "You must first set up user ...
+    // as a warehouse employee. Do you want to do that now?"): the page opens, or not, after the
+    // answer. Returned as the dialog it is, so that the caller reads its text and can answer.
+    if (dialogOpened && ['confirm', 'message'].includes(describeDialog(dialogOpened.formId, dialogOpened.controlTree).kind)) {
+      this.repo.applyEvents(events.filter(e => e !== dialogOpened));
+      const answers = await collectAnswers(this.repo, pageContextId, events);
+      const dialog = this.repo.get(answers.dialogsOpened[0]!.pageContextId)!;
+      this.logger.info(`Page ${pageId}: BC asks a question before it opens (${dialog.pageContextId}, formId: ${dialog.rootFormId})`);
+      return ok({ ...dialog, ...answers });
+    }
     const root = formCreated ?? dialogOpened;
 
     if (!root) {
       this.logger.warn(`No FormCreated/DialogOpened event for page ${pageId}. Events: ${events.map(e => e.type).join(', ')}`);
-      return err(new ProtocolError(`Page ${pageId} did not return a form root. Events: ${events.map(e => e.type).join(', ')}`));
+      const messages = collectMessages(events).map(m => m.text).join(' ');
+      return err(new ProtocolError(`Page ${pageId} did not open: BC answered without a page and without an error.${messages ? ` BC said: ${messages}` : ' It may be a page BC shows only from another page or action.'}`));
     }
 
     const formId = root.formId;

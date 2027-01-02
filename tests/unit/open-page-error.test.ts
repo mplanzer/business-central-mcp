@@ -177,3 +177,31 @@ describe('bc_open_page on the bookmark of a record that does not exist', () => {
     expect((await op.execute({ pageId: '21' })).ok).toBe(true);
   });
 });
+
+// Live BC Online 29.2, page 5768: the question came back as an empty page of type Unknown.
+describe('bc_open_page when BC asks before it opens the page', () => {
+  const TEXT2 = 'You must first set up user ALANS as a warehouse employee.\r\n\r\nDo you want to do that now?';
+  const confirm = {
+    type: 'DialogOpened', formId: '5E1',
+    controlTree: { ServerId: '5E1', t: 'lmd', Caption: 'Confirm', MappingHint: 'ConfirmDialog', PageType: 0, IsModal: true, Message: TEXT2, Children: [
+      { t: 'gc', Children: [{ t: 'ssc', Caption: TEXT2 }] },
+      { t: 'gc', MappingHint: 'ACTIONBAR', Children: [{ t: 'ac', Caption: 'Yes', SystemAction: 380 }, { t: 'ac', Caption: 'No', SystemAction: 390 }] },
+    ] },
+  } as BCEvent;
+
+  it.each([[{}], [{ columns: ['No.'] }]])('returns the question and no page content (%o)', async (more) => {
+    const { invoke, repo, op } = setup([completed, confirm]);
+    const r = await op.execute({ pageId: '5768', ...more });
+    if (!r.ok) throw r.error;
+    expect(r.value).toMatchObject({ isModal: true, sections: [], dialogsOpened: [{ formId: '5E1', kind: 'confirm', message: TEXT2, responses: ['yes', 'no'] }] });
+    expect(r.value.dialogsOpened[0]!.pageContextId).toBe(r.value.pageContextId);
+    expect(repo.listPageContextIds()).toEqual([r.value.pageContextId]);
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it('a reply without a page says so, with what BC said', async () => {
+    const { op } = setup([completed, { type: 'MessageToShow', formId: '', text: 'Nothing to show.', messageType: 'Info', actions: [], defaultAction: '' } as BCEvent]);
+    const r = await op.execute({ pageId: '6107' });
+    expect(!r.ok && r.error.message).toBe('Page 6107 did not open: BC answered without a page and without an error. BC said: Nothing to show.');
+  });
+});
