@@ -123,7 +123,7 @@ export class EstsLoginClient {
       // callers — LoginWindow.handleLogin re-shows the form on any error and
       // lets the user resubmit regardless.
       if (e instanceof AuthenticationError) return err(e);
-      if (e instanceof ConnectionError) return err(new AuthenticationError(message));
+      if (e instanceof ConnectionError) return err(new AuthenticationError(message, { timedOut: e.timedOut }));
       return err(new AuthenticationError(message, { nonRetryable: true }));
     }
   }

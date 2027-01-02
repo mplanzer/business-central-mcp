@@ -5,9 +5,15 @@
  */
 export const SIGN_IN_REQUEST_TIMEOUT_MS = 30_000;
 
+const limitEnded = (e: unknown): boolean => e instanceof Error && e.name === 'TimeoutError';
+const causeCode = (e: unknown): unknown => (e as { cause?: { code?: unknown } } | null)?.cause?.code;
+
+/** A time limit ended the request: ours (AbortSignal.timeout), or fetch's own 10 s for the connection. */
+export const isTimeLimit = (e: unknown): boolean => limitEnded(e) || causeCode(e) === 'UND_ERR_CONNECT_TIMEOUT';
+
 /** What a failed fetch says, with the reason undici keeps on the cause and a plain text for the limit. */
 export function requestFailure(e: unknown, limitMs: number): string {
-  if (e instanceof Error && e.name === 'TimeoutError') return `the server did not answer within ${limitMs / 1000} s`;
-  const code = (e as { cause?: { code?: unknown } } | null)?.cause?.code;
+  if (limitEnded(e)) return `the server did not answer within ${limitMs / 1000} s`;
+  const code = causeCode(e);
   return `${e instanceof Error ? e.message : String(e)}${typeof code === 'string' ? ` (${code})` : ''}`;
 }

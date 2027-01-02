@@ -1,6 +1,6 @@
 import { ConnectionError } from '../../../core/errors.js';
 import type { CookieJar } from './cookie-jar.js';
-import { requestFailure, SIGN_IN_REQUEST_TIMEOUT_MS } from '../request-limit.js';
+import { isTimeLimit, requestFailure, SIGN_IN_REQUEST_TIMEOUT_MS } from '../request-limit.js';
 import { SAAS_BROWSER_UA } from './ests-types.js';
 
 /**
@@ -35,6 +35,6 @@ export async function fetchWithJar(
     }
     return { res, html: await res.text() };
   } catch (e) {
-    throw new ConnectionError(`SaaS request failed: ${requestFailure(e, limitMs)}`);
+    throw new ConnectionError(`SaaS request failed: ${requestFailure(e, limitMs)}`, { timedOut: isTimeLimit(e) });
   }
 }

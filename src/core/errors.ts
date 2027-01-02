@@ -7,12 +7,16 @@ export abstract class BCError extends Error {
    * own HTTP-401 classification instead of needing registration in a
    * hand-maintained code list elsewhere. */
   public readonly authRequired: boolean = false;
+  /** A time limit of ours ran out while connecting or signing in (`context.timedOut`): the server is
+   * silent, so SessionManager does not repeat the connect within the call. Pass it on when wrapping. */
+  public readonly timedOut: boolean;
   protected constructor(message: string, code: string, context?: Record<string, unknown>) {
     super(message);
     this.name = this.constructor.name;
     this.code = code;
     this.timestamp = new Date();
     this.context = context;
+    this.timedOut = context?.['timedOut'] === true;
     Object.setPrototypeOf(this, new.target.prototype);
   }
   public toJSON(): Record<string, unknown> {

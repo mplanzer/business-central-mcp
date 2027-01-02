@@ -61,7 +61,7 @@ export class SessionFactory {
         } else {
           this.connectionFactory.invalidateAuth();
         }
-        return err(new ConnectionError(`Session initialization failed: ${initResult.error.message}`));
+        return err(new ConnectionError(`Session initialization failed: ${initResult.error.message}`, { timedOut: initResult.error.timedOut }));
       }
       this.connectionFactory.sessionOpened();
       return ok(session);

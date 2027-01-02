@@ -848,6 +848,17 @@ describe('EstsLoginClient', () => {
       expect(isErr(result) && result.error.context?.nonRetryable).not.toBe(true);
     });
 
+    it('polls that end on our time limit are repeated too, and mark the error when none came back', async () => {
+      let now = 0;
+      const late = () => { const e = netFail('EndAuth'); return { ...e, onCall: () => { throw new DOMException('timeout', 'TimeoutError'); } }; };
+      const { ests } = client(scriptedFetch([...toPushOnly, push(), ...Array.from({ length: 45 }, late)]), {
+        sleep: async (ms) => { now += ms; },
+        now: () => now,
+      });
+      const result = await login(ests, new OtpGate());
+      expect(isErr(result) && result.error).toMatchObject({ code: 'AUTHENTICATION_ERROR', timedOut: true });
+    });
+
     it.each([
       ['pending', () => pending()],
       ['failing', () => netFail('EndAuth')],

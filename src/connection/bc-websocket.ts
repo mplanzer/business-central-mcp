@@ -205,6 +205,7 @@ export class BCWebSocket {
                 signal.reason instanceof TimeoutError
                   ? `Connection timed out after ${config.timeoutMs}ms`
                   : 'Connection aborted',
+                { timedOut: signal.reason instanceof TimeoutError },
               ),
             ),
           );
@@ -459,6 +460,7 @@ export class BCWebSocket {
                 signal.reason instanceof TimeoutError
                   ? `RPC timed out after ${timeoutMs}ms`
                   : 'RPC aborted',
+                { timedOut: signal.reason instanceof TimeoutError },
               ),
             ),
           );

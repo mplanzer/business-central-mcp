@@ -2,7 +2,7 @@ import { ok, err, type Result } from '../../core/result.js';
 import { AuthenticationError, ConnectionError } from '../../core/errors.js';
 import { bindingFromBaseUrl, type IBCAuthProvider, type AuthResult, type ConnectionBinding } from './auth-provider.js';
 import { mergeSetCookies } from './set-cookie-merge.js';
-import { requestFailure, SIGN_IN_REQUEST_TIMEOUT_MS } from './request-limit.js';
+import { isTimeLimit, requestFailure, SIGN_IN_REQUEST_TIMEOUT_MS } from './request-limit.js';
 import { extractInputs } from './saas/html-extract.js';
 import type { Logger } from '../../core/logger.js';
 
@@ -100,7 +100,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
       const csrfCookies = csrfResponse.headers.getSetCookie?.() ?? [];
       if (csrfCookies.length > 0) this.cookies = mergeSetCookies(this.cookies, csrfCookies);
       const csrfBody = csrfResponse.ok
-        ? await csrfResponse.json().catch((e: unknown) => { if (e instanceof Error && e.name === 'TimeoutError') throw e; return undefined; }) as { csrfToken?: unknown } | undefined
+        ? await csrfResponse.json().catch((e: unknown) => { if (isTimeLimit(e)) throw e; return undefined; }) as { csrfToken?: unknown } | undefined
         : undefined;
       if (typeof csrfBody?.csrfToken !== 'string' || !csrfBody.csrfToken) {
         return err(new AuthenticationError(
@@ -120,7 +120,7 @@ export class NTLMAuthProvider implements IBCAuthProvider {
       // outage, not bad credentials (issue #41).
       return err(new ConnectionError(
         `Could not reach BC to sign in: ${requestFailure(e, limitMs)}`,
-        { baseUrl: this.config.baseUrl, username: this.config.username }
+        { baseUrl: this.config.baseUrl, username: this.config.username, timedOut: isTimeLimit(e) }
       ));
     }
   }

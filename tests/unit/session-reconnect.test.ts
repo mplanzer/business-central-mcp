@@ -131,6 +131,44 @@ describe('Session reconnect with exponential backoff', () => {
     expect(mgr.delayCalls).toEqual([500, 1000, 2000]);
   });
 
+  describe('a connect that ended on a time limit', () => {
+    const silent = () => err(new ConnectionError('the server did not answer within 30 s', { timedOut: true }));
+    const manager = (...results: unknown[]) => {
+      const create = vi.fn();
+      for (const r of results) create.mockResolvedValueOnce(r);
+      return { create, mgr: new TestSessionManager({ create } as any, repo as any, logger as any, { maxRetries: 4, baseDelayMs: 1000 }) };
+    };
+
+    it('is not repeated within the call; the next call tries again', async () => {
+      const { create, mgr } = manager(silent(), silent(), ok(createMockSession()));
+      await expect(mgr.getSession()).rejects.toMatchObject({ code: 'CONNECTION_ERROR', message: 'the server did not answer within 30 s' });
+      expect(create).toHaveBeenCalledTimes(1);
+      await expect(mgr.getSession()).rejects.toBeInstanceOf(ConnectionError);
+      await expect(mgr.getSession()).resolves.toBeDefined();
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(mgr.delayCalls).toEqual([]);
+    });
+
+    it('answers SESSION_LOST with reconnectFailed when it was the reconnect', async () => {
+      const first = createMockSession();
+      const { create, mgr } = manager(ok(first), silent());
+      await mgr.getSession();
+      first.isAlive = false;
+      const e = await mgr.getSession().catch(x => x);
+      expect(e).toBeInstanceOf(SessionLostError);
+      expect(e).toMatchObject({ reconnectFailed: true, impactedPageContextIds: ['ctx:1', 'ctx:2'] });
+      expect(create).toHaveBeenCalledTimes(2);
+    });
+
+    it('a refused connection is still repeated, and a time limit after it ends the rounds', async () => {
+      const refused = () => err(new ConnectionError('fetch failed (ECONNREFUSED)'));
+      const { create, mgr } = manager(refused(), refused(), silent());
+      await expect(mgr.getSession()).rejects.toMatchObject({ timedOut: true });
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(mgr.delayCalls).toEqual([1000, 2000]);
+    });
+  });
+
   it('handles LogicalModalityViolationException during first connect', async () => {
     const session = createMockSession(true);
 

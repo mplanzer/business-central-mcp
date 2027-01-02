@@ -272,7 +272,7 @@ export class SaasTokenSessionProvider implements IBCAuthProvider {
       const refreshed = await this.client.refresh(refreshToken);
       if (refreshed.ok) return ok(this.persist(refreshed.value, refreshToken));
       // An outage says nothing about the sign-in: keep it, and do not open a browser.
-      if (isTransientTokenError(refreshed.error)) return err(new ConnectionError(refreshed.error.message));
+      if (isTransientTokenError(refreshed.error)) return err(new ConnectionError(refreshed.error.message, { timedOut: refreshed.error.timedOut }));
       this.log.warn(`saas-token: refresh rejected (${refreshed.error.message}); signing in again`);
       this.dropTokens();
     }

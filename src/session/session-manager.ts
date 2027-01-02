@@ -261,6 +261,13 @@ export class SessionManager {
       }
 
       lastError = result.error;
+      // A server that stays silent until our time limit ends would stay silent for the next rounds
+      // too: five of them took almost 4 minutes, longer than most clients wait, and every other call
+      // waited behind them. The next tool call tries again.
+      if (result.error.timedOut) {
+        this.logger.warn(`Session create timed out on attempt ${attempt + 1}, not repeated in this call: ${result.error.message}`);
+        break;
+      }
       const errorMsg = result.error.message;
 
       if (errorMsg.includes('LogicalModalityViolation')) {

@@ -1,3 +1,4 @@
+import { isTimeLimit, requestFailure } from './request-limit.js';
 import { AuthenticationError } from '../../core/errors.js';
 import { err, ok, type Result } from '../../core/result.js';
 
@@ -85,7 +86,8 @@ export class OAuthTokenClient {
       });
     } catch (e) {
       return err(new AuthenticationError(
-        `Device-code request failed: ${e instanceof Error ? e.message : String(e)}`,
+        `Device-code request failed: ${requestFailure(e, TOKEN_REQUEST_TIMEOUT_MS)}`,
+        { timedOut: isTimeLimit(e) },
       ));
     }
 
@@ -175,7 +177,8 @@ export class OAuthTokenClient {
       });
     } catch (e) {
       return err(new AuthenticationError(
-        `Token request failed: ${e instanceof Error ? e.message : String(e)}`,
+        `Token request failed: ${requestFailure(e, TOKEN_REQUEST_TIMEOUT_MS)}`,
+        { timedOut: isTimeLimit(e) },
       ));
     }
 

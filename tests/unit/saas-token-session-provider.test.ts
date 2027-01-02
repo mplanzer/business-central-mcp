@@ -355,6 +355,7 @@ describe('SaasTokenSessionProvider', () => {
       const signIn = vi.fn();
       const r = await provider(fakeBC().fetchFn, signIn, dir, client).authenticate();
       expect(isErr(r) && r.error).toBeInstanceOf(ConnectionError);
+      expect(isErr(r) && r.error.timedOut).toBe(true); // so the connect is not repeated within the call
       expect(signIn).not.toHaveBeenCalled();
       expect(cache.load('client-1', TENANT)?.refreshToken).toBe('rt-old');
     } finally {

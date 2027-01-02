@@ -427,7 +427,7 @@ export class SaasWebSessionProvider implements IBCAuthProvider {
       this.markSessionDead();
       return err(shell.error instanceof AuthenticationError
         ? shell.error
-        : new AuthenticationError(shell.error.message));
+        : new AuthenticationError(shell.error.message, { timedOut: shell.error.timedOut }));
     }
     return shell;
   }
