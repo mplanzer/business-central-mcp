@@ -16,6 +16,7 @@ import {
   InvalidBookmarkError,
   LOCAL_BOOKMARK_HINT,
   OTHER_COMPANY_HINT,
+  UNKNOWN_OUTCOME_HINT,
   MultiRowActionUnavailableError,
   SignInRequiredError,
   DeviceLoginRequiredError,
@@ -255,6 +256,21 @@ export function toBcErrorBody(
     new ToolboxError(rule.code, String(like.message ?? 'Unknown error'), rule.category, !localBookmark && !otherCompany && rule.retryable, details),
     nextSteps,
   );
+}
+
+/**
+ * Make an error body say that the outcome is unknown: a call that changes data failed after it may
+ * have sent the change. Not retryable, since a client that retries on the flag would store it twice.
+ */
+export function markOutcomeUnknown(body: ErrorBody): void {
+  const { code, details } = body.error;
+  body.error.details = { ...details, replaySafe: false };
+  body.error.retryable = false;
+  const first = details?.reconnectFailed ? 'The session was lost and reconnecting to BC failed. Check that BC is reachable; the pages of the old session are closed.'
+    : details?.previousCompany !== undefined ? OTHER_COMPANY_HINT
+      : code === 'SESSION_LOST' || code === 'MODAL_RECONCILE_ERROR' ? 'The session was replaced, and the pages of the old one are closed.'
+        : undefined;
+  body.nextSteps = [...(first ? [first] : []), UNKNOWN_OUTCOME_HINT];
 }
 
 /**

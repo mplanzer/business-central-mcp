@@ -4,8 +4,8 @@ import type { Logger } from '../core/logger.js';
 import { SessionLostError, BCError, UrlElicitationRequiredError, errorHint } from '../core/errors.js';
 import { applyElicitationCapabilities, type ClientElicitationPort } from './elicitation-port.js';
 import { SERVER_VERSION } from '../core/version.js';
-import { IdempotencyGate, invalidOperationId, isAmbiguousFailure, type Failure } from './idempotency-gate.js';
-import { bcErrorResult } from './error-envelope.js';
+import { IdempotencyGate, invalidOperationId, isAmbiguousFailure, failureOf, type Failure } from './idempotency-gate.js';
+import { bcErrorResult, markOutcomeUnknown } from './error-envelope.js';
 import type { ErrorBody, ErrorDetails } from '@sshadows/bc-toolbox-envelope';
 import type { SkillDefinition } from './skills.js';
 import { SKILL_TTL_MS, SKILL_CACHE_SCOPE, findSkillResource } from './skills.js';
@@ -319,13 +319,15 @@ export class MCPHandler {
     const outcome = await this.executeTool(tool, input, id);
     const { failure } = outcome;
     const result = outcome.response.result as { content: Array<{ type: string; text: string }>; isError?: boolean } | undefined;
+    // A session found dead before the call ran: nothing to doubt.
+    if (failure?.nothingSent) return outcome;
     // An ambiguous failure of a mutating tool is exactly when the caller most
     // needs the verdict: the change may have committed, so a re-run is unsafe.
     // The result is already an error envelope (body in content text only); stamp
     // the verdict into its `error.details` (a sibling of `error` would break the strict body).
     if (failure && result?.isError && !tool.annotations.readOnlyHint && isAmbiguousFailure(failure.code)) {
       const body = JSON.parse(result.content[0]!.text) as ErrorBody;
-      body.error.details = { ...body.error.details, replaySafe: false };
+      markOutcomeUnknown(body);
       result.content = [{ type: 'text', text: JSON.stringify(body) }];
     }
     return outcome;
@@ -352,7 +354,7 @@ export class MCPHandler {
       }
       // BCError subclasses (BusinessValidationError, BusinessError, SessionLostError, etc.)
       if (e instanceof BCError) {
-        const failure = { code: e.code, message: e.message };
+        const failure = failureOf(e);
         if (e instanceof SessionLostError) {
           // SessionLost is a recovered state, not a server fault: log at info.
           // The impacted pageContextIds + reconnectFailed ride in error.details.

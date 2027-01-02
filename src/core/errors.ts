@@ -110,12 +110,15 @@ export class SessionLostError extends BCError {
   public readonly company: string | undefined;
   /** The company of the lost session, set only when switching back to it failed. */
   public readonly previousCompany: string | undefined;
-  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; company?: string; previousCompany?: string }) {
+  /** The session was found dead before the call ran, so nothing was sent for it. False: it may have been. */
+  public readonly nothingSent: boolean;
+  constructor(message: string, impactedPageContextIds: string[], options?: { reconnectFailed?: boolean; company?: string; previousCompany?: string; nothingSent?: boolean }) {
     super(message, 'SESSION_LOST');
     this.impactedPageContextIds = impactedPageContextIds;
     this.reconnectFailed = options?.reconnectFailed ?? false;
     this.company = options?.company;
     this.previousCompany = options?.previousCompany;
+    this.nothingSent = options?.nothingSent ?? false;
   }
 }
 /**
@@ -356,6 +359,12 @@ export class StaleContextError extends BCError {
 
 /** Next step for a SESSION_LOST whose new session could not be put back in its company. */
 export const OTHER_COMPANY_HINT = 'The session was reconnected in another company. Switch back with bc_switch_company, then re-open any pages with bc_open_page.';
+
+/**
+ * Next step when a call that changes data failed after it may have sent the change. The plain hints
+ * ("then retry") would make the caller store it twice.
+ */
+export const UNKNOWN_OUTCOME_HINT = 'The change this call asked for may already be stored. Do not just repeat the call: read the record back first (bc_open_page, bc_read_data), and call again only if the change is not there.';
 
 /**
  * The REST next step for both cases above and below: REST has no route that switches company, and

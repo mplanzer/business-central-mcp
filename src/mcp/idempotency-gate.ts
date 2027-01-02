@@ -1,12 +1,28 @@
 import type { Logger } from '../core/logger.js';
+import { SessionLostError } from '../core/errors.js';
 import { digestInput, type OperationLedger } from './operation-ledger.js';
 import type { DescribeTarget, TargetDescriptor } from '../operations/target-descriptor.js';
 
 /** Failures after which the mutation may or may not have reached BC. */
-const AMBIGUOUS_FAILURE_CODES = new Set(['TIMEOUT_ERROR', 'SESSION_LOST', 'CONNECTION_ERROR', 'PROTOCOL_ERROR', 'ABORTED_ERROR']);
+const AMBIGUOUS_FAILURE_CODES = new Set([
+  'TIMEOUT_ERROR', 'SESSION_LOST', 'CONNECTION_ERROR', 'PROTOCOL_ERROR', 'ABORTED_ERROR',
+  // The request BC refused did not run, but the call can have changed something with an earlier one.
+  'MODAL_RECONCILE_ERROR',
+]);
 export const isAmbiguousFailure = (code: string | undefined): boolean => code === undefined || AMBIGUOUS_FAILURE_CODES.has(code);
 
-export interface Failure { code?: string; message: string }
+export interface Failure {
+  code?: string;
+  message: string;
+  /** The session was found dead before the call ran (`SessionLostError.nothingSent`). */
+  nothingSent?: boolean;
+}
+
+/** A thrown or returned error as a Failure. */
+export function failureOf(e: unknown): Failure {
+  const { code, message } = (e ?? {}) as { code?: string; message?: string };
+  return { code, message: message ?? (e === undefined ? 'Unknown error' : String(e)), ...(e instanceof SessionLostError && e.nothingSent ? { nothingSent: true } : {}) };
+}
 
 /** What one run of a tool produced: its output value, or a failure. */
 export interface RunOutcome { value?: unknown; failure?: Failure }
@@ -74,6 +90,12 @@ export class IdempotencyGate {
       else await this.ledger.settle(operationId, { status: 'unknown', replaySafe: false, error: { message: e instanceof Error ? e.message : String(e) } });
       throw e;
     }
+    if (outcome.failure?.nothingSent) {
+      // The reconnect sent frames, this call did not.
+      await this.ledger.release(operationId);
+      return { kind: 'ran', outcome };
+    }
+
     const { failure } = outcome;
     if (!failure) {
       const replaySafe = (outcome.value as { replaySafe?: unknown } | null | undefined)?.replaySafe === true;

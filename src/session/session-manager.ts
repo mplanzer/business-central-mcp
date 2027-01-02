@@ -28,7 +28,7 @@ function recreatedError({ expected, active }: RestoredCompany, impactedIds: stri
   return new SessionLostError(
     `Session was lost and has been recreated.${where} Previous page contexts are no longer valid. Please re-open any pages you need.`,
     impactedIds,
-    { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}) },
+    { ...(active ? { company: active } : {}), ...(moved ? { previousCompany: expected } : {}), nothingSent: true },
   );
 }
 
@@ -135,13 +135,31 @@ export class SessionManager {
    * right away instead, so that call answers SESSION_LOST like the next one would (live, BC
    * Online: the first call after a cancelled session failed with PROTOCOL_ERROR, the second
    * answered SESSION_LOST and the third worked). Any other result is returned unchanged.
+   *
+   * No session at all means that another call is replacing it right now: this call's "WebSocket is
+   * not connected" or "Session is dead" belongs to the same loss. The error says how the call ended,
+   * and is not `nothingSent`: the call ran on the session, so its change may have reached BC.
    */
   async recoverAfterFatal<T>(result: T): Promise<T> {
-    const r = result as { ok?: boolean; error?: { code?: string } } | undefined;
+    const r = result as { ok?: boolean; error?: { code?: string; message?: string } } | undefined;
     if (r?.ok !== false || r.error?.code !== 'PROTOCOL_ERROR') return result;
-    if (this.session === null || this.session.isAlive) return result;
-    await this.getSession(); // a dead session is recovered here, and that throws SessionLostError
-    return result;
+    if (this.session?.isAlive) return result;
+    let lost: SessionLostError;
+    try {
+      const session = await this.getSession(); // a dead session is recovered here, and that throws SessionLostError
+      lost = recreatedError({ expected: this.lostCompany, active: session.companyName }, []);
+    } catch (e) {
+      // Any other error (a sign-in is needed first, say) would read as if the call had not run. The
+      // next call gets that one.
+      lost = e instanceof SessionLostError ? e : new SessionLostError(
+        `Session was lost, and no new one could be opened: ${e instanceof Error ? e.message : String(e)}`, [], { reconnectFailed: true },
+      );
+    }
+    throw new SessionLostError(
+      `${lost.message}${r.error.message ? ` The call ended with: ${r.error.message}` : ''}`,
+      lost.impactedPageContextIds,
+      { reconnectFailed: lost.reconnectFailed, company: lost.company, previousCompany: lost.previousCompany },
+    );
   }
 
   private async acquire(): Promise<BCSession> {
@@ -179,7 +197,7 @@ export class SessionManager {
         throw new SessionLostError(
           'Session was lost and all reconnect attempts failed. The server cannot reach Business Central.',
           impactedIds,
-          { reconnectFailed: true },
+          { reconnectFailed: true, nothingSent: true },
         );
       }
 
@@ -227,7 +245,7 @@ export class SessionManager {
       throw new SessionLostError(
         `Session was lost, and the new one ended${expected ? ` while switching back to company "${expected}"` : ''}. No session is open.`,
         impactedIds,
-        { reconnectFailed: true },
+        { reconnectFailed: true, nothingSent: true },
       );
     }
     if (session.companyName === expected) this.lostCompany = undefined;

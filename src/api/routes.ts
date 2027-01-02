@@ -3,9 +3,9 @@ import type { z } from 'zod';
 import type { Operations } from '../mcp/tool-registry.js';
 import { executeReadData } from '../operations/read-data.tool.js';
 import type { Logger } from '../core/logger.js';
-import { BCError } from '../core/errors.js';
+import { BCError, SessionLostError, UNKNOWN_OUTCOME_HINT } from '../core/errors.js';
 import { bcErrorToHttp } from './middleware.js';
-import { invalidOperationId, isAmbiguousFailure, type IdempotencyGate } from '../mcp/idempotency-gate.js';
+import { failureOf, invalidOperationId, isAmbiguousFailure, type Failure, type IdempotencyGate } from '../mcp/idempotency-gate.js';
 import {
   OpenPageSchema,
   ReadDataSchema,
@@ -70,7 +70,7 @@ export function createApiRoutes(
   return routes;
 }
 
-interface Run { value?: unknown; failure?: { code?: string; message: string }; error?: unknown }
+interface Run { value?: unknown; failure?: Failure; error?: unknown }
 
 /** Run an operation, folding a throw into a failure so the gate can classify it. */
 async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promise<unknown>, beforeOp: () => void): Promise<Run> {
@@ -80,7 +80,7 @@ async function runOp(op: Op, input: unknown, afterOp: (result: unknown) => Promi
     if (r.ok) return { value: r.value };
     return { failure: { code: r.error?.code, message: r.error?.message ?? 'Unknown error' }, error: r.error };
   } catch (e) {
-    return { failure: { code: e instanceof BCError ? e.code : undefined, message: e instanceof Error ? e.message : String(e) }, error: e };
+    return { failure: e instanceof BCError ? failureOf(e) : { message: e instanceof Error ? e.message : String(e) }, error: e };
   }
 }
 
@@ -101,6 +101,12 @@ function sendRun(res: ServerResponse, run: Run, mutating: boolean): void {
     : code === undefined ? 500
     : ambiguous ? 503
     : 400;
+  // A session found dead before the call ran leaves nothing in doubt.
+  if (run.failure.nothingSent) delete body['replaySafe'];
+  if (body['replaySafe'] === false) {
+    const moved = run.error instanceof SessionLostError && run.error.previousCompany !== undefined;
+    body['hint'] = moved ? `${String(body['hint'])} ${UNKNOWN_OUTCOME_HINT}` : UNKNOWN_OUTCOME_HINT;
+  }
   send(res, status, body);
 }
 
