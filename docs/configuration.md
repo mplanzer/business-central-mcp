@@ -44,7 +44,7 @@ Every setting is an environment variable. A `<cwd>/.env` (or the file at `BC_ENV
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `BC_DOWNLOAD_DIR` | `BC_REPORT_DIR` | Also write captured downloads to this directory (`savedPath` in the result) |
+| `BC_DOWNLOAD_DIR` | `BC_REPORT_DIR` | Also write captured downloads to this directory (`savedPath` in the result). A file already there is kept; the new one gets ` (1)`, ` (2)`, ... |
 | `BC_MAX_DOWNLOAD_BYTES` | `5242880` (5 MB) | Per-file download cap |
 | `BC_MAX_DOWNLOAD_TOTAL_BYTES` | `10485760` (10 MB) | Total download cap per call |
 | `BC_MAX_DOWNLOADS` | `5` | Max downloads per call |
