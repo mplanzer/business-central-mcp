@@ -1,5 +1,6 @@
 import { loadConfig, type AppConfig } from '../core/config.js';
 import { createLogger } from '../core/logger.js';
+import { prepareLocalDirs } from '../core/local-dirs.js';
 import { isErr } from '../core/result.js';
 import { createAuthProvider } from '../connection/auth/create-auth-provider.js';
 import { PlatformBrowserOpener } from '../connection/auth/saas/browser-opener.js';
@@ -12,7 +13,9 @@ export async function runLoginCli(config: AppConfig = loadConfig()): Promise<voi
     return;
   }
 
+  const notices = prepareLocalDirs(config);
   const logger = createLogger(config.logging);
+  for (const notice of notices) logger.warn(notice);
   const provider = createAuthProvider(config, logger, {
     opener: new PlatformBrowserOpener(),
   });

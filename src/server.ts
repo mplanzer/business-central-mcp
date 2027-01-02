@@ -5,6 +5,7 @@ import { resolveConnection } from './core/connection-resolver.js';
 import { describeConnectionTarget, targetHint } from './core/connection-target.js';
 import { ConnectionInfoOperation, connectionState } from './operations/connection-info.js';
 import { createLogger } from './core/logger.js';
+import { prepareLocalDirs } from './core/local-dirs.js';
 import { composeAuthProviders } from './connection/auth/create-auth-provider.js';
 import { ClientElicitationPort } from './mcp/elicitation-port.js';
 import { ConnectionFactory } from './connection/connection-factory.js';
@@ -83,7 +84,9 @@ async function main() {
   const connection = resolveConnection();
 
   const config = loadConfig();
+  const notices = prepareLocalDirs(config);
   const logger = createLogger(config.logging);
+  for (const notice of notices) logger.warn(notice);
 
   if (connection.source !== 'none') {
     logger.info('Connection resolved from central config', {

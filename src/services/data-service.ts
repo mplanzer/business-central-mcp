@@ -528,7 +528,7 @@ export class DataService {
       ...(promptly && !options?.moreFollow ? { alwaysCommitChange: true } : {}),
     };
 
-    this.logger.debug('data', `writeField: ${fieldName} = ${interaction.newValue}`, { pageContextId, controlPath: fieldNode.controlPath });
+    this.logger.debug('data', `writeField: ${fieldName}`, { pageContextId, controlPath: fieldNode.controlPath });
 
     const result = await this.session.invoke(
       interaction,
@@ -766,7 +766,7 @@ export class DataService {
       type: 'SaveValue', formId, controlPath: cellPath, newValue: optionWriteValue(cellControl.type === 'bc' ? undefined : cellControl.options, value),
       ...(promptly && !options.moreFollow ? { alwaysCommitChange: true } : {}),
     };
-    this.logger.info(`writeLineCell: ${fieldName} = ${saveInteraction.newValue} at ${cellPath} (formId=${formId})`);
+    this.logger.info(`writeLineCell: ${fieldName} at ${cellPath} (formId=${formId})`);
     const saveResult = await this.session.invoke(
       saveInteraction,
       (event) => event.type === 'InvokeCompleted' || event.type === 'PropertyChanged',

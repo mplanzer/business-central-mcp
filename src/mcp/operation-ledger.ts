@@ -239,7 +239,7 @@ export class OperationLedger {
    * calls with one id can never both execute.
    */
   async claim(operationId: string, tool: string, inputDigest: string, target?: TargetDescriptor): Promise<{ claimed: true } | { claimed: false; existing: OperationEntry }> {
-    await mkdir(this.dir, { recursive: true });
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const now = new Date().toISOString();
     const entry: OperationEntry = { v: LEDGER_FORMAT_VERSION, operationId, tool, inputDigest, status: 'sent', ...(target ? { target } : {}), createdAt: now, updatedAt: now };
     // Write the full entry to a private temp file, then publish it with link():
@@ -247,7 +247,7 @@ export class OperationLedger {
     // restart after a crash never reads an empty/truncated entry.
     const path = this.pathFor(operationId);
     const tmp = `${path}.${randomUUID()}.tmp`;
-    await writeFile(tmp, JSON.stringify(entry));
+    await writeFile(tmp, JSON.stringify(entry), { mode: 0o600 });
     try {
       await link(tmp, path);
     } catch (e) {
@@ -281,7 +281,7 @@ export class OperationLedger {
     const next: OperationEntry = { ...current, ...update, result: stripDownloadBytes(update.result), updatedAt: new Date().toISOString() };
     const path = this.pathFor(operationId);
     const tmp = `${path}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(next));
+    await writeFile(tmp, JSON.stringify(next), { mode: 0o600 });
     await rename(tmp, path);
     await this.dropClaimTmp(operationId);
   }

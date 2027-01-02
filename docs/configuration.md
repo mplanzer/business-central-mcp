@@ -56,12 +56,12 @@ Every setting is an environment variable. A `<cwd>/.env` (or the file at `BC_ENV
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `STATE_DIR` | `{cwd}/.state` | Cookies, OAuth tokens (mode 0600) and the `operations/` ledger. Per repo, so two repos never share a login |
+| `STATE_DIR` | `{cwd}/.state` | Cookies, OAuth tokens and the `operations/` ledger (files mode 0600), with a `.gitignore` that keeps them out of Git. Per repo, so two repos never share a login. When the working directory is not writable: a folder per BC URL under `~/.bc-mcp` |
 | `PORT` | `3000` | HTTP transport port (stdio ignores it) |
 | `BIND_ADDRESS` | `127.0.0.1` | HTTP bind address. A non-loopback address requires `API_TOKEN` |
 | `API_TOKEN` | | Bearer token for the HTTP transport |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
-| `LOG_DIR` | `./logs` | Log directory |
+| `LOG_DIR` | `./logs` | Log directory, by default under `~/.bc-mcp` too when the working directory is not writable. Filter values and written values are not logged, but an error text from BC can quote one |
 
 ## Central connection config
 
