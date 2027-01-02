@@ -30,6 +30,8 @@ export interface ODataQueryOptions {
 
 export interface ODataQueryResult {
   rows: unknown[];
+  /** Name of the company the rows come from; absent for `companies`, which belongs to none. */
+  company?: string;
   count?: number;
   /** BC's @odata.nextLink — present when the server truncated the result
    * (e.g. top exceeds BC's max page size). Pagination is NOT auto-followed. */
@@ -54,6 +56,8 @@ export interface ODataClientConfig {
 
 const DEFAULT_TOP = 100;
 
+interface ApiCompany { id: string; name: string }
+
 /**
  * OData client for the BC Standard API v2.0.
  *
@@ -62,7 +66,7 @@ const DEFAULT_TOP = 100;
  *   const result = await client.query('customers', { top: 10 });
  *
  * Company resolution: on first query, GETs /api/v2.0/companies and picks
- * the configured company by name (or the first/only one). The resolved id
+ * the configured company by name (or the first/only one). The resolved company
  * is cached for the lifetime of this client instance.
  */
 export class ODataClient {
@@ -74,8 +78,8 @@ export class ODataClient {
   private readonly appendTenantQuery: boolean;
   private readonly defaultCompanyName: string | undefined;
   private readonly defaultTop: number;
-  private cachedCompanyId: string | null = null;
-  private companyResolutionPromise: Promise<string> | null = null;
+  /** Resolved companies by lower-cased requested name ('' = none configured, the first company). */
+  private readonly companyResolutions = new Map<string, Promise<ApiCompany>>();
   private readonly requestTimeoutMs: number;
 
   constructor(config: ODataClientConfig) {
@@ -106,58 +110,38 @@ export class ODataClient {
   }
 
   /**
-   * Resolves the BC company id. Caches after first resolution.
+   * Resolves a BC company by name, else the configured one, else the first. Caches per name.
    * Thread-safe: concurrent callers share one in-flight fetch.
    */
-  async resolveCompanyId(): Promise<string> {
-    if (this.cachedCompanyId !== null) return this.cachedCompanyId;
-    if (this.companyResolutionPromise === null) {
-      // Cache only the SUCCESS. On rejection, clear the in-flight promise so a
-      // transient failure (network blip, 401, server-down) doesn't permanently
-      // poison the client — the next call re-fetches.
-      this.companyResolutionPromise = this._fetchCompanyId().then(
-        id => {
-          this.cachedCompanyId = id;
-          return id;
-        },
-        err => {
-          this.companyResolutionPromise = null;
-          throw err;
-        },
-      );
+  resolveCompany(name: string | undefined = this.defaultCompanyName): Promise<ApiCompany> {
+    const key = name?.toLowerCase() ?? '';
+    let resolution = this.companyResolutions.get(key);
+    if (!resolution) {
+      resolution = this._fetchCompany(name);
+      this.companyResolutions.set(key, resolution);
+      // Cache only the SUCCESS, so a transient failure (network blip, 401, server down)
+      // doesn't permanently poison the client: the next call re-fetches.
+      resolution.catch(() => this.companyResolutions.delete(key));
     }
-    return this.companyResolutionPromise;
+    return resolution;
   }
 
-  private async _fetchCompanyId(): Promise<string> {
+  private async _fetchCompany(name: string | undefined): Promise<ApiCompany> {
     const url = this._addTenant(`${this.baseApiUrl}/companies`);
-    const data = await this._fetch<{ value: Array<{ id: string; name: string }> }>(url);
-
-    const companies = data.value;
-    if (!companies || companies.length === 0) {
-      throw new ODataError('No companies found in BC environment', 404);
-    }
-
-    if (this.defaultCompanyName) {
-      const match = companies.find(
-        c => c.name.toLowerCase() === this.defaultCompanyName!.toLowerCase(),
-      );
-      if (!match) {
-        const names = companies.map(c => c.name).join(', ');
-        throw new ODataError(
-          `Company "${this.defaultCompanyName}" not found. Available companies: ${names}`,
-          404,
-        );
-      }
-      return match.id;
-    }
-
-    // No company configured — use the first (and typically only) one
+    const companies = (await this._fetch<{ value?: ApiCompany[] }>(url)).value ?? [];
     const first = companies[0];
     if (!first) {
       throw new ODataError('No companies found in BC environment', 404);
     }
-    return first.id;
+    if (!name) return first;
+    const match = companies.find(c => c.name.toLowerCase() === name.toLowerCase());
+    if (!match) {
+      throw new ODataError(
+        `Company "${name}" not found. Available companies: ${companies.map(c => c.name).join(', ')}`,
+        404,
+      );
+    }
+    return match;
   }
 
   /**
@@ -180,11 +164,7 @@ export class ODataClient {
     // /companies(<id>)/companies is an invalid OData path. Query it directly
     // and skip company resolution (which would just re-query companies).
     const isCompaniesEntity = entity.toLowerCase() === 'companies';
-    const companyId = isCompaniesEntity
-      ? null
-      : opts.company
-        ? await this._resolveCompanyByName(opts.company)
-        : await this.resolveCompanyId();
+    const company = isCompaniesEntity ? undefined : await this.resolveCompany(opts.company || undefined);
 
     // Build query string manually — URLSearchParams encodes '$' as '%24' which
     // breaks OData param names, and encodes spaces as '+' instead of '%20'.
@@ -209,36 +189,20 @@ export class ODataClient {
     if (opts.expand) parts.push(`$expand=${encodeFieldList(opts.expand)}`);
     if (opts.count) parts.push(`$count=true`);
 
-    const url = isCompaniesEntity
+    const url = company === undefined
       ? `${this.baseApiUrl}/companies?${parts.join('&')}`
-      : `${this.baseApiUrl}/companies(${companyId})/${entity}?${parts.join('&')}`;
+      : `${this.baseApiUrl}/companies(${company.id})/${entity}?${parts.join('&')}`;
 
     const data = await this._fetch<{ value: unknown[]; '@odata.count'?: number; '@odata.nextLink'?: string }>(url);
 
     const nextLink = data['@odata.nextLink'];
     return {
       rows: data.value ?? [],
+      ...(company ? { company: company.name } : {}),
       count: data['@odata.count'],
       nextLink,
       hasMore: nextLink !== undefined,
     };
-  }
-
-  private async _resolveCompanyByName(name: string): Promise<string> {
-    // Temporarily bypass cache if a per-query override company is specified
-    const url = this._addTenant(`${this.baseApiUrl}/companies`);
-    const data = await this._fetch<{ value: Array<{ id: string; name: string }> }>(url);
-    const match = (data.value ?? []).find(
-      c => c.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (!match) {
-      const names = (data.value ?? []).map(c => c.name).join(', ');
-      throw new ODataError(
-        `Company "${name}" not found. Available: ${names}`,
-        404,
-      );
-    }
-    return match.id;
   }
 
   private _addTenant(url: string): string {

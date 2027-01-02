@@ -86,9 +86,10 @@ async function main() {
   const elicitationPort = new ClientElicitationPort();
   const { uiAuth, apiAuth } = composeAuthProviders(config, logger, elicitationPort);
   const connectionFactory = new ConnectionFactory(uiAuth, config.bc, logger);
-  const queryOperation = createQueryOperation(config, apiAuth);
   // The getter runs per call, after sessionManager exists.
-  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, () => sessionManager.company);
+  const sessionCompany = () => sessionManager.company;
+  const queryOperation = createQueryOperation(config, apiAuth, sessionCompany);
+  const bcMcp = createBCMcpRuntime(config, apiAuth, logger, sessionCompany);
   const dataQueryOperation = new DataQueryOperation(bcMcp.runner);
   const apiActionsOperation = new ApiActionsOperation(bcMcp.runner);
 

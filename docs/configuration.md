@@ -27,7 +27,7 @@ Every setting is an environment variable. A `<cwd>/.env` (or the file at `BC_ENV
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `BC_ODATA_URL` | `BC_BASE_URL` on port 7048 | OData base for `bc_query`. BC Online derives `https://api.businesscentral.dynamics.com/v2.0/{tenant}/{env}` |
-| `BC_ODATA_COMPANY` | first company | Company for `bc_query`, and the fallback company for `bc_data_*` / `bc_api_*` |
+| `BC_ODATA_COMPANY` | first company | Company for `bc_query`, `bc_data_*` and `bc_api_*` while no page tool has opened a session; after that they use the session's company |
 | `BC_MCP_URL` | `{OData URL}/mcp` | BC's native MCP endpoint (BC 29+) |
 
 ### Timeouts and recovery

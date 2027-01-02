@@ -90,7 +90,7 @@ describe('deriveODataUrl', () => {
 // Company resolution
 // ---------------------------------------------------------------------------
 
-describe('ODataClient.resolveCompanyId', () => {
+describe('ODataClient.resolveCompany', () => {
   it('calls /api/v2.0/companies with tenant param and returns id', async () => {
     const fetchMock = mockFetch([
       companiesResponse([{ id: 'abc-123', name: 'CRONUS Danmark A/S' }]),
@@ -98,7 +98,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig());
-    const id = await client.resolveCompanyId();
+    const { id } = await client.resolveCompany();
 
     expect(id).toBe('abc-123');
     expect(fetchMock).toHaveBeenCalledOnce();
@@ -114,9 +114,9 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig());
-    await client.resolveCompanyId();
-    await client.resolveCompanyId();
-    await client.resolveCompanyId();
+    await client.resolveCompany();
+    await client.resolveCompany();
+    await client.resolveCompany();
 
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -130,7 +130,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig());
-    await Promise.all([client.resolveCompanyId(), client.resolveCompanyId(), client.resolveCompanyId()]);
+    await Promise.all([client.resolveCompany(), client.resolveCompany(), client.resolveCompany()]);
     expect(resolveCount).toBe(1);
   });
 
@@ -144,7 +144,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig({ defaultCompanyName: 'company b' }));
-    const id = await client.resolveCompanyId();
+    const { id } = await client.resolveCompany();
     expect(id).toBe('id-b');
   });
 
@@ -155,7 +155,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig({ defaultCompanyName: 'Missing Co' }));
-    await expect(client.resolveCompanyId()).rejects.toBeInstanceOf(ODataError);
+    await expect(client.resolveCompany()).rejects.toBeInstanceOf(ODataError);
   });
 
   it('throws ODataError when companies array is empty', async () => {
@@ -163,7 +163,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig());
-    await expect(client.resolveCompanyId()).rejects.toBeInstanceOf(ODataError);
+    await expect(client.resolveCompany()).rejects.toBeInstanceOf(ODataError);
   });
 
   it('uses first company when no defaultCompanyName is set', async () => {
@@ -176,7 +176,7 @@ describe('ODataClient.resolveCompanyId', () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     const client = new ODataClient(makeConfig());
-    const id = await client.resolveCompanyId();
+    const { id } = await client.resolveCompany();
     expect(id).toBe('first');
   });
 
@@ -193,10 +193,10 @@ describe('ODataClient.resolveCompanyId', () => {
     const client = new ODataClient(makeConfig());
 
     // First call rejects
-    await expect(client.resolveCompanyId()).rejects.toBeInstanceOf(ODataError);
+    await expect(client.resolveCompany()).rejects.toBeInstanceOf(ODataError);
 
     // Second call must RE-FETCH (not return the poisoned rejected promise) and succeed
-    const id = await client.resolveCompanyId();
+    const { id } = await client.resolveCompany();
     expect(id).toBe('recovered');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

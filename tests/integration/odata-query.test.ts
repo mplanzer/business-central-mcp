@@ -63,7 +63,7 @@ beforeAll(async () => {
       password: BC_PASSWORD,
       requestTimeoutMs: 10_000,
     });
-    companyId = await probe.resolveCompanyId();
+    companyId = (await probe.resolveCompany()).id;
     odataAvailable = true;
     console.error(`[odata] OData available — companyId = ${companyId}`);
   } catch (e) {
@@ -93,8 +93,8 @@ describe('company resolution', () => {
     if (!odataAvailable) { ctx.skip(); return; }
 
     const client = makeClient();
-    const id1 = await client.resolveCompanyId();
-    const id2 = await client.resolveCompanyId();
+    const id1 = (await client.resolveCompany()).id;
+    const id2 = (await client.resolveCompany()).id;
     expect(id1).toBe(id2);
   }, 30_000);
 });
@@ -277,7 +277,7 @@ describe('deriveODataUrl integration', () => {
       username: BC_USERNAME,
       password: BC_PASSWORD,
     });
-    const id = await client.resolveCompanyId();
+    const { id } = await client.resolveCompany();
     expect(id).toBeTruthy();
   }, 30_000);
 });
